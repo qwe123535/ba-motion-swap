@@ -306,11 +306,23 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 val furniture = if (interaction.furnitureGlb.isNotEmpty()) {
                     loadModelFromPath(interaction.furnitureGlb, interaction.furnitureId)
                 } else null
-                val participants = ArrayList<Pair<StudentSlot, LoadedModel>>()
+                val participants = ArrayList<com.qwe123535.bamotionswap.interaction.Participant>()
                 interaction.studentSlots.forEachIndexed { index, slot ->
-                    loadingText = "加载参与者 ${index + 1}/${interaction.studentSlots.size}（${slot.studentCode}）"
-                    val model = loadModelFromPath(slot.motionGlb, slot.studentCode)
-                    participants.add(slot to model)
+                    loadingText = "加载角色 ${index + 1}/${interaction.studentSlots.size}（${slot.studentCode}）"
+                    val entry = manifest?.byName?.get(slot.studentGlb.removeSuffix(".glb"))
+                        ?: manifest?.models?.firstOrNull { it.file == slot.studentGlb }
+                    val model = if (entry != null) {
+                        withContext(Dispatchers.Default) {
+                            val file = repo.download(entry) { p -> progress = p }
+                            loadingText = "解析 " + entry.name
+                            ModelLoader.load(entry.name, GltfDoc.parseGlb(file.readBytes()))
+                        }
+                    } else {
+                        loadModelFromPath(slot.studentGlb, slot.studentCode)
+                    }
+                    loadingText = "加载动作 ${index + 1}/${interaction.studentSlots.size}（${slot.studentCode}）"
+                    val motion = loadModelFromPath(slot.motionGlb, slot.studentCode + "_motion")
+                    participants.add(com.qwe123535.bamotionswap.interaction.Participant(slot, model, motion))
                 }
                 val stage = Stage.fromInteraction(interaction, furniture, participants)
                 glView?.submitStage(stage)

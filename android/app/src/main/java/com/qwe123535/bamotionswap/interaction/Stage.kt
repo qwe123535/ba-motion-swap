@@ -11,6 +11,8 @@ class StageActor(
     val transform: FloatArray,
     val segments: List<Segment> = emptyList(),
     val label: String = model.name,
+    /** Animation-only model (the interaction motion file) that drives [model] through a motion swap. */
+    val motionModel: LoadedModel? = null,
 ) {
     val player = AnimationPlayer()
     var currentClipName: String? = null
@@ -77,17 +79,17 @@ class Stage(
         fun fromInteraction(
             interaction: Interaction,
             furniture: LoadedModel?,
-            participants: List<Pair<StudentSlot, LoadedModel>>,
+            participants: List<Participant>,
         ): Stage {
             val actors = ArrayList<StageActor>()
             if (furniture != null) {
                 val identity = FloatArray(16).also { Mat4.identity(it) }
                 actors.add(StageActor(furniture, identity, interaction.furnitureTracks.firstOrNull()?.segments ?: emptyList(), "家具"))
             }
-            for ((slot, model) in participants) {
+            for (p in participants) {
                 val m = FloatArray(16)
-                Mat4.compose(m, slot.anchorPosition, slot.anchorRotation, slot.anchorScale)
-                actors.add(StageActor(model, m, slot.segments, slot.studentCode))
+                Mat4.compose(m, p.slot.anchorPosition, p.slot.anchorRotation, p.slot.anchorScale)
+                actors.add(StageActor(p.model, m, p.slot.segments, p.slot.studentCode, p.motion))
             }
             return Stage(actors, interaction.duration, interaction.loop, interaction.id)
         }
@@ -126,6 +128,13 @@ class Stage(
         }
     }
 }
+
+/** A rendered student plus the animation-only file that poses it. */
+class Participant(
+    val slot: StudentSlot,
+    val model: LoadedModel,
+    val motion: LoadedModel,
+)
 
 /** Finds the clip to show for a given global time, used by the stage UI. */
 fun Stage.clipAt(index: Int, time: Float): Clip? {

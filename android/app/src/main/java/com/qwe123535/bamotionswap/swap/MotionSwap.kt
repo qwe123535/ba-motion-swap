@@ -48,6 +48,9 @@ object MotionSwap {
                 bones.putIfAbsent(name, nodeIndex)
             }
         }
+        // Animation-only files (the cafe interaction motions) carry bones but no skins, so fall back
+        // to matching plain node names.
+        for (n in scene.nodes) if (n.name.isNotEmpty()) bones.putIfAbsent(n.name, n.index)
 
         // rest world rotations, captured from the bind pose
         val rest = Array(scene.nodes.size) { FloatArray(4) }
@@ -77,7 +80,7 @@ object MotionSwap {
         return Rig(bones, order, depth, rest, rootNode, restRootTranslation)
     }
 
-    fun canSwap(model: LoadedModel): Boolean = model.skeletons.isNotEmpty() && rigFor(model).bones.isNotEmpty()
+    fun canSwap(model: LoadedModel): Boolean = rigFor(model).bones.isNotEmpty()
 
     /**
      * Applies the donor's current pose to [target]. The caller must have already posed and updated

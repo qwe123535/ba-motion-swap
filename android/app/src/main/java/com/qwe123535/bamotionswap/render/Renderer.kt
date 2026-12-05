@@ -50,8 +50,10 @@ private class GpuActor(
     val segments: List<Segment>,
     val player: AnimationPlayer,
     val isPrimary: Boolean,
+    val motionModel: LoadedModel? = null,
 ) {
     var currentClipName: String? = null
+    var currentMotionClipName: String? = null
 }
 
 class SceneRenderer {
@@ -334,19 +336,42 @@ class SceneRenderer {
             releaseAll()
             val list = ArrayList<GpuActor>()
             for ((i, a) in newStage.actors.withIndex()) {
-                val g = uploadGpu(a.model)
-                list.add(GpuActor(g, a.transform.copyOf(), a.segments, a.player, i == 0))
+                val g = try {
+                    uploadGpu(a.model)
+                } catch (t: Throwable) {
+                    lastError = "upload failed for " + a.model.name + ": " + t.message
+                    com.qwe123535.bamotionswap.Diagnostics.log("upload-fail", com.qwe123535.bamotionswap.Diagnostics.stackTrace(t))
+                    continue
+                }
+                list.add(GpuActor(g, a.transform.copyOf(), a.segments, a.player, i == 0, a.motionModel))
             }
             actors = list
             stage = newStage
             stageTime = 0f
-            val bounds = Aabb()
-            for (a in newStage.actors) bounds.addAll(a.model.bounds)
-            if (newStage.actors.size > 1) {
-                // widen for the stage layout
-                bounds.add(bounds.minX - 1.4f, bounds.minY, bounds.minZ - 1.0f)
-                bounds.add(bounds.maxX + 1.4f, bounds.maxY, bounds.maxZ + 1.0f)
+
+            // Frame on the participants: furniture models are often far bigger than a student,
+            // and framing the union would shrink the characters to a speck.
+            val studentBounds = Aabb()
+            for ((i, a) in newStage.actors.withIndex()) {
+                if (i == 0 && a.segments.isEmpty() && newStage.actors.size > 1) continue
+                val b = a.model.bounds
+                if (!b.isValid) continue
+                studentBounds.add(a.transform[12] + b.minX, a.transform[13] + b.minY, a.transform[14] + b.minZ)
+                studentBounds.add(a.transform[12] + b.maxX, a.transform[13] + b.maxY, a.transform[14] + b.maxZ)
             }
+            val bounds = if (studentBounds.isValid) studentBounds else Aabb().also { out ->
+                for (a in newStage.actors) out.addAll(a.model.bounds)
+            }
+            if (newStage.actors.size > 1) {
+                bounds.add(bounds.minX - 1.2f, bounds.minY, bounds.minZ - 0.8f)
+                bounds.add(bounds.maxX + 1.2f, bounds.maxY, bounds.maxZ + 0.8f)
+            }
+            com.qwe123535.bamotionswap.Diagnostics.log(
+                "stage-frame",
+                "actors=" + newStage.actors.size + " studentBox=" +
+                    (if (studentBounds.isValid) "${studentBounds.minX},${studentBounds.minY},${studentBounds.minZ} .. ${studentBounds.maxX},${studentBounds.maxY},${studentBounds.maxZ}" else "none") +
+                    " furnitureBox=" + (newStage.actors.firstOrNull()?.model?.bounds?.let { "${it.minX},${it.minY},${it.minZ} .. ${it.maxX},${it.maxY},${it.maxZ}" } ?: "-")
+            )
             state.camera.frame(bounds)
         }
     }
@@ -451,6 +476,7 @@ class SceneRenderer {
 
     private fun poseActor(actor: GpuActor, globalTime: Float, dt: Float, state: ViewerState) {
         val model = actor.gpu.model
+        val motionSource = actor.motionModel
         if (actor.segments.isEmpty()) {
             actor.player.advance(dt)
             model.scene.resetPose()
@@ -469,6 +495,25 @@ class SceneRenderer {
             actor.currentClipName = clip.name
         }
         actor.player.scrubTime = seg.clipIn + (globalTime - seg.start).coerceAtLeast(0f) * seg.timeScale
+
+        if (motionSource != null) {
+            // The interaction motion file has bones but no meshes: play it, then copy its pose
+            // onto the student model (same retarget the app's motion swap uses).
+            val motionClip = motionSource.clips.firstOrNull { it.name == seg.clip }
+                ?: motionSource.clips.firstOrNull { it.name.endsWith(seg.clip, ignoreCase = true) }
+            if (motionClip != null) {
+                if (actor.currentMotionClipName != motionClip.name) {
+                    actor.player.setClip(motionClip)
+                    actor.currentMotionClipName = motionClip.name
+                }
+                motionSource.scene.resetPose()
+                actor.player.apply(motionSource.scene)
+                motionSource.scene.updateWorldTransforms()
+                MotionSwap.apply(model, motionSource)
+                return
+            }
+        }
+
         model.scene.resetPose()
         actor.player.apply(model.scene)
         model.scene.updateWorldTransforms()

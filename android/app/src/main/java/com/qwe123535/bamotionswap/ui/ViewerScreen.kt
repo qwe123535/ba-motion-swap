@@ -80,6 +80,13 @@ fun ViewerScreen(vm: ViewerViewModel) {
         if (uri != null) vm.importPanorama(uri)
     }
 
+    LaunchedEffect(vm.stageTitle) {
+        if (vm.stageTitle != null) {
+            delay(2500)
+            vm.selfTestCapture()
+        }
+    }
+
     LaunchedEffect(vm.currentModel?.name) {
         if (vm.currentModel != null) {
             delay(1500)
