@@ -3,6 +3,7 @@ package com.qwe123535.bamotionswap.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.qwe123535.bamotionswap.Diagnostics
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -65,6 +66,9 @@ class ModelRepository(private val context: Context) {
             "https://ghproxy.net/$raw",
             "https://gh-proxy.com/$raw",
             "https://ghfast.top/$raw",
+            "https://raw.gitmirror.com/$repo/$commit/$path",
+            "https://github.moeyy.xyz/$raw",
+            "https://gh.llkk.cc/$raw",
         )
     }
 
@@ -80,6 +84,7 @@ class ModelRepository(private val context: Context) {
         for (url in urlCandidates(entry)) {
             val tmp = File(cacheDir, fileName(entry) + ".part")
             try {
+                Diagnostics.log("net", "try " + url)
                 val request = Request.Builder().url(url).header("User-Agent", "BAMotionSwap").build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
@@ -114,6 +119,7 @@ class ModelRepository(private val context: Context) {
                 return@withContext dest
             } catch (e: Exception) {
                 lastError = e
+                Diagnostics.log("net", "failed " + url + " -> " + e.message)
                 tmp.delete()
             }
         }

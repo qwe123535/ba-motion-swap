@@ -71,6 +71,13 @@ fun ViewerScreen(vm: ViewerViewModel) {
     var duration by remember { mutableStateOf(0f) }
     var glView by remember { mutableStateOf<ViewerGlView?>(null) }
 
+    LaunchedEffect(vm.currentModel?.name) {
+        if (vm.currentModel != null) {
+            delay(1500)
+            vm.selfTestCapture()
+        }
+    }
+
     LaunchedEffect(glView) {
         while (true) {
             delay(120)
@@ -363,6 +370,8 @@ private fun SettingsSheet(vm: ViewerViewModel) {
             Button(onClick = { vm.clearAllDownloads() }) { Text("清空所有下载") }
             Button(onClick = { vm.clearMotion() }) { Text("取消动作来源") }
         }
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { vm.exportDiagnostics() }) { Text("导出诊断日志到「下载」") }
     }
 }
 

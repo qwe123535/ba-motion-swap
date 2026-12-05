@@ -1,6 +1,7 @@
 package com.qwe123535.bamotionswap.ui
 
 import android.app.Application
+import com.qwe123535.bamotionswap.Diagnostics
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -135,14 +136,17 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             error = null
             progress = 0f
             loadingText = if (isMotion) "加载动作模型 ${entry.name}" else "加载 ${entry.name}"
+            Diagnostics.log("load", "start ${entry.name} file=${entry.file} size=${entry.size} motion=$isMotion")
             try {
                 val file = repo.download(entry) { p -> progress = p }
+                Diagnostics.log("load", "downloaded ${file.absolutePath} bytes=${file.length()}")
                 loadingText = "解析 ${entry.name}"
                 val model = withContext(Dispatchers.Default) {
                     val bytes = file.readBytes()
                     val doc = GltfDoc.parseGlb(bytes)
                     ModelLoader.load(entry.name, doc)
                 }
+                Diagnostics.log("load", "parsed ${entry.name}: meshes=${model.meshes.size} clips=${model.clips.size} skins=${model.skeletons.size} h=${model.height}")
                 if (isMotion) {
                     motionModel = model
                     val view = glView
@@ -170,6 +174,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshCacheSize()
             } catch (t: Throwable) {
+                Diagnostics.log("load-fail", Diagnostics.stackTrace(t))
                 error = t.message ?: t.toString()
             } finally {
                 loading = false
@@ -225,6 +230,32 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearError() { error = null }
+
+    /** Renders the current model once and saves it to Downloads, so rendering can be verified. */
+    fun selfTestCapture() {
+        val view = glView ?: return
+        val ctx = getApplication<Application>()
+        view.queueEvent {
+            try {
+                val bmp = view.rendererRef.capture(view.state, 720, 960, false, null)
+                if (bmp != null) {
+                    val name = "selftest-" + System.currentTimeMillis() + ".png"
+                    val uri = Diagnostics.savePng(ctx, bmp, name)
+                    Diagnostics.log("selftest", "captured " + uri)
+                    bmp.recycle()
+                } else {
+                    Diagnostics.log("selftest", "capture returned null: " + view.rendererRef.lastError)
+                }
+            } catch (t: Throwable) {
+                Diagnostics.log("selftest-fail", Diagnostics.stackTrace(t))
+            }
+        }
+    }
+
+    fun exportDiagnostics() {
+        Diagnostics.log("diag", "export requested")
+        Diagnostics.exportToDownloads(getApplication(), Diagnostics.readLatest(getApplication()))
+    }
 
     fun resetCamera() {
         val model = currentModel ?: return
