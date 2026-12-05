@@ -15,6 +15,13 @@ import com.qwe123535.bamotionswap.engine.Clip
 import com.qwe123535.bamotionswap.engine.LoadedModel
 import com.qwe123535.bamotionswap.engine.ModelLoader
 import com.qwe123535.bamotionswap.gltf.GltfDoc
+import com.qwe123535.bamotionswap.interaction.CafeData
+import com.qwe123535.bamotionswap.interaction.Interaction
+import com.qwe123535.bamotionswap.interaction.Stage
+import com.qwe123535.bamotionswap.interaction.StudentSlot
+import com.qwe123535.bamotionswap.interaction.VictoryData
+import com.qwe123535.bamotionswap.interaction.VictoryGroup
+import com.qwe123535.bamotionswap.interaction.VictorySlot
 import com.qwe123535.bamotionswap.render.ViewerGlView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -76,6 +83,17 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var theme by mutableStateOf(prefs.theme)
         private set
 
+    private var furnitureNamesMap: Map<String, String> = emptyMap()
+
+    var cafeData by mutableStateOf<CafeData?>(null)
+        private set
+    var victoryGroups by mutableStateOf<List<VictoryGroup>>(emptyList())
+        private set
+    var stageMode by mutableStateOf(false)
+        private set
+    var stageTitle by mutableStateOf<String?>(null)
+        private set
+
     var cachedBytes by mutableStateOf(0L)
         private set
 
@@ -84,6 +102,27 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             val m = withContext(Dispatchers.IO) { repo.manifest }
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val cafeText = getApplication<Application>().assets.open("cafe_interactions.json")
+                        .bufferedReader().use { it.readText() }
+                    cafeData = CafeData.parse(cafeText)
+                    runCatching {
+                        val namesText = getApplication<Application>().assets.open("furniture-names.json")
+                            .bufferedReader().use { it.readText() }
+                        @Suppress("UNCHECKED_CAST")
+                        val parsed = com.qwe123535.bamotionswap.gltf.Json.parse(namesText) as? Map<String, Any?>
+                        if (parsed != null) {
+                            furnitureNamesMap = parsed.entries.mapNotNull { (k, value) ->
+                                (value as? String)?.let { k to it }
+                            }.toMap()
+                        }
+                    }
+                    val victoryText = getApplication<Application>().assets.open("victory-interactions.json")
+                        .bufferedReader().use { it.readText() }
+                    victoryGroups = VictoryData.parse(victoryText)
+                }.onFailure { Diagnostics.log("interactions", Diagnostics.stackTrace(it)) }
+            }
             manifest = m
             cachedBytes = withContext(Dispatchers.IO) { repo.cachedSize() }
             val lastName = prefs.lastModel
@@ -248,6 +287,98 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearError() { error = null }
+
+    private suspend fun loadModelFromPath(path: String, label: String): LoadedModel = withContext(Dispatchers.Default) {
+        val file = repo.downloadPath(path) { p -> progress = p }
+        loadingText = "解析 " + label
+        val bytes = file.readBytes()
+        ModelLoader.load(label, GltfDoc.parseGlb(bytes))
+    }
+
+    fun loadInteraction(interaction: Interaction) {
+        viewModelScope.launch {
+            loading = true
+            error = null
+            progress = 0f
+            stageMode = false
+            try {
+                loadingText = "加载家具"
+                val furniture = if (interaction.furnitureGlb.isNotEmpty()) {
+                    loadModelFromPath(interaction.furnitureGlb, interaction.furnitureId)
+                } else null
+                val participants = ArrayList<Pair<StudentSlot, LoadedModel>>()
+                interaction.studentSlots.forEachIndexed { index, slot ->
+                    loadingText = "加载参与者 ${index + 1}/${interaction.studentSlots.size}（${slot.studentCode}）"
+                    val model = loadModelFromPath(slot.motionGlb, slot.studentCode)
+                    participants.add(slot to model)
+                }
+                val stage = Stage.fromInteraction(interaction, furniture, participants)
+                glView?.submitStage(stage)
+                stageMode = true
+                stageTitle = interaction.displayName(furnitureNames())
+                Diagnostics.log("stage", "loaded ${interaction.id} actors=${stage.actors.size} dur=${stage.duration}")
+            } catch (t: Throwable) {
+                Diagnostics.log("stage-fail", Diagnostics.stackTrace(t))
+                error = t.message ?: t.toString()
+            } finally {
+                loading = false
+                loadingText = null
+            }
+        }
+    }
+
+    fun loadVictory(group: VictoryGroup) {
+        viewModelScope.launch {
+            loading = true
+            error = null
+            progress = 0f
+            stageMode = false
+            try {
+                val models = ArrayList<Pair<VictorySlot, LoadedModel>>()
+                group.slots.forEachIndexed { index, slot ->
+                    loadingText = "加载 ${slot.model}（${index + 1}/${group.slots.size}）"
+                    val entry = manifest?.byName?.get(slot.model)
+                    val model = if (entry != null) {
+                        withContext(Dispatchers.Default) {
+                            val file = repo.download(entry) { p -> progress = p }
+                            loadingText = "解析 " + entry.name
+                            ModelLoader.load(entry.name, GltfDoc.parseGlb(file.readBytes()))
+                        }
+                    } else {
+                        loadModelFromPath(slot.file, slot.model)
+                    }
+                    models.add(slot to model)
+                }
+                val stage = Stage.fromVictory(group, models)
+                glView?.submitStage(stage)
+                stageMode = true
+                stageTitle = "胜利动作 · ${group.slots.size} 人"
+                Diagnostics.log("stage", "victory ${group.id} actors=${stage.actors.size} dur=${stage.duration}")
+            } catch (t: Throwable) {
+                Diagnostics.log("stage-fail", Diagnostics.stackTrace(t))
+                error = t.message ?: t.toString()
+            } finally {
+                loading = false
+                loadingText = null
+            }
+        }
+    }
+
+    fun exitStage() {
+        stageMode = false
+        stageTitle = null
+        glView?.submitStage(null)
+        currentModel?.let { glView?.submitModel(it) }
+    }
+
+    fun seekStage(fraction: Float) {
+        val view = glView ?: return
+        val renderer = view.rendererRef
+        val duration = renderer.stageDuration()
+        if (duration > 0f) view.setStageTime(fraction * duration)
+    }
+
+    fun furnitureNames(): Map<String, String> = furnitureNamesMap
 
     fun changeTheme(value: String) {
         theme = value

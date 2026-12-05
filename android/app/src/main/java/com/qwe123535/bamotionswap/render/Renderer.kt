@@ -4,12 +4,16 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import android.util.Log
+import com.qwe123535.bamotionswap.engine.Aabb
+import com.qwe123535.bamotionswap.engine.AnimationPlayer
 import com.qwe123535.bamotionswap.engine.LoadedModel
+import com.qwe123535.bamotionswap.engine.Mat4
 import com.qwe123535.bamotionswap.engine.MeshRole
+import com.qwe123535.bamotionswap.interaction.Segment
+import com.qwe123535.bamotionswap.interaction.Stage
 import com.qwe123535.bamotionswap.swap.MotionSwap
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.FloatBuffer
 
 private class GpuPrimitive(
     val vbo: Int,
@@ -39,22 +43,33 @@ private class GpuModel(
     val boneBuffers: Array<FloatArray>,
 )
 
+/** One uploaded model placed in the scene, with the timeline that drives it (if any). */
+private class GpuActor(
+    val gpu: GpuModel,
+    val transform: FloatArray,
+    val segments: List<Segment>,
+    val player: AnimationPlayer,
+    val isPrimary: Boolean,
+) {
+    var currentClipName: String? = null
+}
+
 class SceneRenderer {
     private var charProgram = 0
     private var shadowProgram = 0
     private var panoramaProgram = 0
     private var panoramaVao = 0
     private var panoramaTexture = 0
-    private var panoramaVersion = -1
     private var pInvViewProj = -1
     private var pCamPos = -1
     private var pPano = -1
     private val invViewProj = FloatArray(16)
-    private var shadowVao = 0
-    private var shadowVbo = 0
 
     private var pendingModel: LoadedModel? = null
-    private var gpu: GpuModel? = null
+    private var pendingStage: Stage? = null
+    private var actors: List<GpuActor> = emptyList()
+    private var stage: Stage? = null
+    private var stageTime = 0f
 
     private var uViewProj = -1
     private var uModel = -1
@@ -83,12 +98,10 @@ class SceneRenderer {
     private var sRadius = -1
     private var sStrength = -1
 
-    /** Overrides the clear colour while rendering an export (transparent background). */
     private var clearOverride: FloatArray? = null
 
-    private val identity = FloatArray(16).also { com.qwe123535.bamotionswap.engine.Mat4.identity(it) }
+    private val identity = FloatArray(16).also { Mat4.identity(it) }
     private val lightDir = floatArrayOf(0f, 1f, 0f)
-    private val tmp4 = FloatArray(4)
 
     var lastError: String? = null
         private set
@@ -130,41 +143,37 @@ class SceneRenderer {
         sCenter = GLES30.glGetUniformLocation(shadowProgram, "uCenter")
         sRadius = GLES30.glGetUniformLocation(shadowProgram, "uRadius")
         sStrength = GLES30.glGetUniformLocation(shadowProgram, "uStrength")
-
-        val quad = floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
-        val ids = IntArray(1)
-        GLES30.glGenVertexArrays(1, ids, 0)
-        shadowVao = ids[0]
-        GLES30.glGenBuffers(1, ids, 0)
-        shadowVbo = ids[0]
-        GLES30.glBindVertexArray(shadowVao)
-        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, shadowVbo)
-        val fb = ByteBuffer.allocateDirect(quad.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-        fb.put(quad).position(0)
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, quad.size * 4, fb, GLES30.GL_STATIC_DRAW)
-        GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 8, 0)
-        GLES30.glBindVertexArray(0)
     }
 
     fun submitModel(model: LoadedModel?) {
+        pendingStage = null
         pendingModel = model
-        if (model == null) releaseModel()
+        if (model == null) releaseAll()
     }
 
-    private fun releaseModel() {
-        val g = gpu ?: return
+    fun submitStage(newStage: Stage?) {
+        pendingModel = null
+        pendingStage = newStage
+        if (newStage == null) releaseAll()
+    }
+
+    private fun releaseAll() {
+        for (a in actors) releaseGpu(a.gpu)
+        actors = emptyList()
+        stage = null
+        stageTime = 0f
+    }
+
+    private fun releaseGpu(g: GpuModel) {
         for (m in g.meshes) for (p in m.primitives) {
             GLES30.glDeleteBuffers(1, intArrayOf(p.vbo), 0)
             GLES30.glDeleteBuffers(1, intArrayOf(p.ibo), 0)
         }
         for (t in g.textures) GLES30.glDeleteTextures(1, intArrayOf(t), 0)
         for (t in g.boneTextures) GLES30.glDeleteTextures(1, intArrayOf(t), 0)
-        gpu = null
     }
 
-    private fun upload(model: LoadedModel) {
-        releaseModel()
+    private fun uploadGpu(model: LoadedModel): GpuModel {
         val meshes = ArrayList<GpuMesh>()
         for (mesh in model.meshes) {
             val prims = ArrayList<GpuPrimitive>()
@@ -244,7 +253,7 @@ class SceneRenderer {
             boneTextures[i] = ids[0]
         }
 
-        gpu = GpuModel(model, meshes, textures, boneTextures, boneBuffers)
+        return GpuModel(model, meshes, textures, boneTextures, boneBuffers)
     }
 
     private fun createTexture(bytes: ByteArray?): Int {
@@ -271,133 +280,6 @@ class SceneRenderer {
         return ids[0]
     }
 
-    private fun updateBones(g: GpuModel) {
-        val model = g.model
-        for (s in model.skeletons.indices) {
-            val skeleton = model.skeletons[s]
-            val buf = g.boneBuffers[s]
-            skeleton.writeBoneMatrices(model.scene, buf)
-            val width = maxOf(4, skeleton.jointCount * 4)
-            val data = ByteBuffer.allocateDirect(buf.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-            data.put(buf).position(0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, g.boneTextures[s])
-            GLES30.glTexSubImage2D(
-                GLES30.GL_TEXTURE_2D, 0, 0, 0, width, 1,
-                GLES30.GL_RGBA, GLES30.GL_FLOAT, data
-            )
-        }
-    }
-
-    fun draw(state: ViewerState, width: Int, height: Int) {
-        val pending = pendingModel
-        if (pending != null) {
-            pendingModel = null
-            try {
-                upload(pending)
-                state.camera.frame(pending.bounds)
-            } catch (t: Throwable) {
-                lastError = t.message
-                Log.e("SceneRenderer", "upload failed", t)
-            }
-        }
-        val g = gpu
-        if (g == null) {
-            val bgc = state.backgroundColor
-            GLES30.glClearColor(bgc[0], bgc[1], bgc[2], 1f)
-            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-            return
-        }
-        val model = g.model
-
-        // advance animation and pose
-        val dt = 1f / 60f
-        val donor = state.motionModel
-        if (state.motionSwap && donor != null && MotionSwap.canSwap(model) && MotionSwap.canSwap(donor)) {
-            state.motionPlayer.advance(dt)
-            donor.scene.resetPose()
-            state.motionPlayer.apply(donor.scene)
-            donor.scene.updateWorldTransforms()
-            MotionSwap.apply(model, donor)
-        } else {
-            state.player.advance(dt)
-            model.scene.resetPose()
-            state.player.apply(model.scene)
-            model.scene.updateWorldTransforms()
-        }
-        updateBones(g)
-
-        val aspect = if (height > 0) width.toFloat() / height.toFloat() else 1f
-        state.camera.update(aspect)
-
-        val bg = clearOverride ?: state.backgroundColor
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
-        GLES30.glClearColor(bg[0], bg[1], bg[2], 1f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-        drawPanorama(state)
-        GLES30.glDisable(GLES30.GL_CULL_FACE)
-        GLES30.glEnable(GLES30.GL_BLEND)
-        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-
-        // (the old ground shadow blob was removed: it read as a floor plane)
-
-
-        GLES30.glUseProgram(charProgram)
-        GLES30.glUniformMatrix4fv(uViewProj, 1, false, state.camera.viewProj, 0)
-        GLES30.glUniform3fv(uCameraPos, 1, state.camera.eye, 0)
-        val angle = state.lightAngle
-        lightDir[0] = Math.sin(angle.toDouble()).toFloat() * 0.6f
-        lightDir[1] = state.lightHeight
-        lightDir[2] = Math.cos(angle.toDouble()).toFloat() * 0.6f
-        val ll = Math.sqrt((lightDir[0] * lightDir[0] + lightDir[1] * lightDir[1] + lightDir[2] * lightDir[2]).toDouble()).toFloat()
-        lightDir[0] /= ll; lightDir[1] /= ll; lightDir[2] /= ll
-        GLES30.glUniform3fv(uLightDir, 1, lightDir, 0)
-        GLES30.glUniform1i(uToon, if (state.toonShading) 1 else 0)
-        GLES30.glUniform1f(uRimStrength, state.rimStrength)
-        GLES30.glUniform1f(uShadowThreshold, state.shadowThreshold)
-        GLES30.glUniform1f(uShadowSharpness, state.shadowSharpness)
-        GLES30.glUniform1i(uBaseTex, 0)
-        GLES30.glUniform3f(uTint, 1f, 1f, 1f)
-
-        val meshes = g.meshes.filter { shouldDraw(it, model, state) }
-
-        // outlines first (expanded hull, front faces culled)
-        if (state.outlines) {
-            GLES30.glEnable(GLES30.GL_CULL_FACE)
-            GLES30.glCullFace(GLES30.GL_FRONT)
-            for (m in meshes) drawMesh(g, m, state, outline = true)
-            GLES30.glDisable(GLES30.GL_CULL_FACE)
-        }
-
-        for (m in meshes) drawMesh(g, m, state, outline = false)
-    }
-
-    private fun drawPanorama(state: ViewerState) {
-        val bitmap = state.panoramaBitmap
-        if (bitmap != null) {
-            state.panoramaBitmap = null
-            if (panoramaTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(panoramaTexture), 0)
-            panoramaTexture = createTextureFromBitmap(bitmap, repeat = true)
-            panoramaVersion = state.panoramaVersion
-            bitmap.recycle()
-        }
-        if (!state.panoramaEnabled || panoramaTexture == 0) return
-        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        GLES30.glDepthMask(false)
-        GLES30.glUseProgram(panoramaProgram)
-        com.qwe123535.bamotionswap.engine.Mat4.invert(invViewProj, state.camera.viewProj)
-        GLES30.glUniformMatrix4fv(pInvViewProj, 1, false, invViewProj, 0)
-        GLES30.glUniform3fv(pCamPos, 1, state.camera.eye, 0)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, panoramaTexture)
-        GLES30.glUniform1i(pPano, 0)
-        GLES30.glBindVertexArray(panoramaVao)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-        GLES30.glBindVertexArray(0)
-        GLES30.glDepthMask(true)
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-    }
-
     private fun createTextureFromBitmap(bmp: Bitmap, repeat: Boolean): Int {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
@@ -418,89 +300,180 @@ class SceneRenderer {
         return ids[0]
     }
 
-    private fun drawShadow(state: ViewerState, model: LoadedModel) {
-        val b = model.bounds
-        if (!b.isValid) return
-        GLES30.glUseProgram(shadowProgram)
-        GLES30.glUniformMatrix4fv(sViewProj, 1, false, state.camera.viewProj, 0)
-        GLES30.glUniform3f(sCenter, b.centerX, b.minY + 0.002f, b.centerZ)
-        GLES30.glUniform1f(sRadius, maxOf(b.sizeX, b.sizeZ) * 0.75f)
-        GLES30.glUniform1f(sStrength, 0.35f)
-        GLES30.glBindVertexArray(shadowVao)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
-        GLES30.glBindVertexArray(0)
+    private fun updateBones(actor: GpuActor) {
+        val model = actor.gpu.model
+        for (s in model.skeletons.indices) {
+            val skeleton = model.skeletons[s]
+            val buf = actor.gpu.boneBuffers[s]
+            skeleton.writeBoneMatrices(model.scene, buf)
+            val width = maxOf(4, skeleton.jointCount * 4)
+            val data = ByteBuffer.allocateDirect(buf.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            data.put(buf).position(0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, actor.gpu.boneTextures[s])
+            GLES30.glTexSubImage2D(
+                GLES30.GL_TEXTURE_2D, 0, 0, 0, width, 1,
+                GLES30.GL_RGBA, GLES30.GL_FLOAT, data
+            )
+        }
     }
 
-    private fun drawMesh(g: GpuModel, mesh: GpuMesh, state: ViewerState, outline: Boolean) {
-        val model = g.model
-        val node = model.scene.nodes[mesh.nodeIndex]
-        val skinned = mesh.skinIndex >= 0 && mesh.skinIndex < g.boneTextures.size
-        if (skinned) {
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + 1)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, g.boneTextures[mesh.skinIndex])
-            GLES30.glUniform1i(uBones, 1)
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    private fun uploadPending(state: ViewerState) {
+        val single = pendingModel
+        if (single != null) {
+            pendingModel = null
+            releaseAll()
+            val g = uploadGpu(single)
+            actors = listOf(GpuActor(g, identity.copyOf(), emptyList(), state.player, true))
+            stage = null
+            state.camera.frame(single.bounds)
+            return
         }
-        GLES30.glUniform1i(uSkinned, if (skinned) 1 else 0)
-        if (skinned) GLES30.glUniformMatrix4fv(uModel, 1, false, identity, 0)
-        else GLES30.glUniformMatrix4fv(uModel, 1, false, node.world, 0)
-
-        for (p in mesh.primitives) {
-            val mat = if (p.materialIndex in model.materials.indices) model.materials[p.materialIndex] else null
-            GLES30.glUniform1f(uOutlineWidth, if (outline) 0.0035f * state.outlineScale else 0f)
-            GLES30.glUniform3f(uOutlineDirScale, 1f, 1f, 1f)
-            GLES30.glUniform1i(uIsOutline, if (outline) 1 else 0)
-            if (outline) {
-                GLES30.glUniform3f(uOutlineColor, 0.07f, 0.06f, 0.10f)
-            } else {
-                GLES30.glUniform4fv(uBaseColor, 1, mat?.baseColorFactor ?: floatArrayOf(1f, 1f, 1f, 1f), 0)
-                val texIndex = mat?.imageIndex ?: -1
-                val hasTex = texIndex >= 0 && texIndex < g.textures.size && g.textures[texIndex] != 0
-                if (hasTex) {
-                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, g.textures[texIndex])
-                }
-                GLES30.glUniform1i(uHasTexture, if (hasTex) 1 else 0)
-                val alphaTest = if (mat != null && mat.alphaMode == "MASK") mat.alphaCutoff else 0f
-                GLES30.glUniform1f(uAlphaTest, alphaTest)
-                GLES30.glUniform1f(uOpacity, 1f)
-                GLES30.glUniform1f(uMorphWeight, if (mesh.role == MeshRole.MOUTH) mouthWeight(model, mesh, state) else 0f)
+        val newStage = pendingStage
+        if (newStage != null) {
+            pendingStage = null
+            releaseAll()
+            val list = ArrayList<GpuActor>()
+            for ((i, a) in newStage.actors.withIndex()) {
+                val g = uploadGpu(a.model)
+                list.add(GpuActor(g, a.transform.copyOf(), a.segments, a.player, i == 0))
             }
-            if (outline) GLES30.glUniform1f(uMorphWeight, 0f)
-
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.vbo)
-            val stride = 19 * 4
-            var offset = 0
-            GLES30.glEnableVertexAttribArray(0)
-            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, offset); offset += 12
-            GLES30.glEnableVertexAttribArray(1)
-            GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, offset); offset += 12
-            GLES30.glEnableVertexAttribArray(2)
-            GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, stride, offset); offset += 8
-            GLES30.glEnableVertexAttribArray(3)
-            GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, stride, offset); offset += 16
-            GLES30.glEnableVertexAttribArray(4)
-            GLES30.glVertexAttribPointer(4, 4, GLES30.GL_FLOAT, false, stride, offset); offset += 16
-            GLES30.glEnableVertexAttribArray(5)
-            GLES30.glVertexAttribPointer(5, 3, GLES30.GL_FLOAT, false, stride, offset)
-            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.ibo)
-            GLES30.glDrawElements(p.drawMode, p.indexCount, GLES30.GL_UNSIGNED_INT, 0)
-            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+            actors = list
+            stage = newStage
+            stageTime = 0f
+            val bounds = Aabb()
+            for (a in newStage.actors) bounds.addAll(a.model.bounds)
+            if (newStage.actors.size > 1) {
+                // widen for the stage layout
+                bounds.add(bounds.minX - 1.4f, bounds.minY, bounds.minZ - 1.0f)
+                bounds.add(bounds.maxX + 1.4f, bounds.maxY, bounds.maxZ + 1.0f)
+            }
+            state.camera.frame(bounds)
         }
     }
 
-    private fun mouthWeight(model: LoadedModel, mesh: GpuMesh, state: ViewerState): Float {
-        if (!state.mouthEnabled) return 0f
-        val node = model.scene.nodes[mesh.nodeIndex]
-        if (node.morphWeights.isEmpty()) return 0f
-        return node.morphWeights[0].coerceIn(0f, 1f)
+    private fun drawPanorama(state: ViewerState) {
+        val bitmap = state.panoramaBitmap
+        if (bitmap != null) {
+            state.panoramaBitmap = null
+            if (panoramaTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(panoramaTexture), 0)
+            panoramaTexture = createTextureFromBitmap(bitmap, repeat = true)
+            bitmap.recycle()
+        }
+        if (!state.panoramaEnabled || panoramaTexture == 0) return
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthMask(false)
+        GLES30.glUseProgram(panoramaProgram)
+        Mat4.invert(invViewProj, state.camera.viewProj)
+        GLES30.glUniformMatrix4fv(pInvViewProj, 1, false, invViewProj, 0)
+        GLES30.glUniform3fv(pCamPos, 1, state.camera.eye, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, panoramaTexture)
+        GLES30.glUniform1i(pPano, 0)
+        GLES30.glBindVertexArray(panoramaVao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        GLES30.glBindVertexArray(0)
+        GLES30.glDepthMask(true)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
     }
 
-    /**
-     * Renders one frame off screen and returns it as a bitmap. Used by the export dialog.
-     * [time] is the animation time in seconds; pass null to use the player's current time.
-     */
+    fun draw(state: ViewerState, width: Int, height: Int) {
+        uploadPending(state)
+
+        val bgc = clearOverride ?: state.backgroundColor
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
+        GLES30.glClearColor(bgc[0], bgc[1], bgc[2], if (clearOverride != null) 0f else 1f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+
+        val dt = 1f / 60f
+        val currentStage = stage
+        if (currentStage != null && currentStage.duration > 0f) {
+            if (state.player.playing) stageTime = currentStage.advance(dt, state.player.speed)
+            for (a in actors) {
+                poseActor(a, stageTime, dt, state)
+                updateBones(a)
+            }
+        } else {
+            val donor = state.motionModel
+            val primary = actors.firstOrNull()
+            if (primary != null) {
+                if (state.motionSwap && donor != null && MotionSwap.canSwap(primary.gpu.model) && MotionSwap.canSwap(donor)) {
+                    state.motionPlayer.advance(dt)
+                    donor.scene.resetPose()
+                    state.motionPlayer.apply(donor.scene)
+                    donor.scene.updateWorldTransforms()
+                    MotionSwap.apply(primary.gpu.model, donor)
+                } else {
+                    state.player.advance(dt)
+                    primary.gpu.model.scene.resetPose()
+                    state.player.apply(primary.gpu.model.scene)
+                    primary.gpu.model.scene.updateWorldTransforms()
+                }
+                updateBones(primary)
+            }
+            for (a in actors) if (!a.isPrimary) { poseActor(a, stageTime, dt, state); updateBones(a) }
+        }
+
+        val aspect = if (height > 0) width.toFloat() / height.toFloat() else 1f
+        state.camera.update(aspect)
+
+        drawPanorama(state)
+
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+
+        GLES30.glUseProgram(charProgram)
+        GLES30.glUniformMatrix4fv(uViewProj, 1, false, state.camera.viewProj, 0)
+        GLES30.glUniform3fv(uCameraPos, 1, state.camera.eye, 0)
+        val angle = state.lightAngle
+        lightDir[0] = Math.sin(angle.toDouble()).toFloat() * 0.6f
+        lightDir[1] = state.lightHeight
+        lightDir[2] = Math.cos(angle.toDouble()).toFloat() * 0.6f
+        val ll = Math.sqrt((lightDir[0] * lightDir[0] + lightDir[1] * lightDir[1] + lightDir[2] * lightDir[2]).toDouble()).toFloat()
+        lightDir[0] /= ll; lightDir[1] /= ll; lightDir[2] /= ll
+        GLES30.glUniform3fv(uLightDir, 1, lightDir, 0)
+        GLES30.glUniform1i(uToon, if (state.toonShading) 1 else 0)
+        GLES30.glUniform1f(uRimStrength, state.rimStrength)
+        GLES30.glUniform1f(uShadowThreshold, state.shadowThreshold)
+        GLES30.glUniform1f(uShadowSharpness, state.shadowSharpness)
+        GLES30.glUniform1i(uBaseTex, 0)
+        GLES30.glUniform3f(uTint, 1f, 1f, 1f)
+
+        if (state.outlines) {
+            GLES30.glEnable(GLES30.GL_CULL_FACE)
+            GLES30.glCullFace(GLES30.GL_FRONT)
+            for (a in actors) for (m in a.gpu.meshes) if (shouldDraw(m, a.gpu.model, state)) drawMesh(a, m, state, true)
+            GLES30.glDisable(GLES30.GL_CULL_FACE)
+        }
+        for (a in actors) for (m in a.gpu.meshes) if (shouldDraw(m, a.gpu.model, state)) drawMesh(a, m, state, false)
+    }
+
+    private fun poseActor(actor: GpuActor, globalTime: Float, dt: Float, state: ViewerState) {
+        val model = actor.gpu.model
+        if (actor.segments.isEmpty()) {
+            actor.player.advance(dt)
+            model.scene.resetPose()
+            actor.player.apply(model.scene)
+            model.scene.updateWorldTransforms()
+            return
+        }
+        var seg = actor.segments.firstOrNull { globalTime >= it.start && globalTime < it.end }
+        if (seg == null) seg = actor.segments.lastOrNull { it.start <= globalTime } ?: actor.segments.firstOrNull()
+        if (seg == null) return
+        val clip = model.clips.firstOrNull { it.name == seg.clip }
+            ?: model.clips.firstOrNull { it.name.endsWith(seg.clip, ignoreCase = true) }
+        if (clip == null) return
+        if (actor.currentClipName != clip.name) {
+            actor.player.setClip(clip)
+            actor.currentClipName = clip.name
+        }
+        actor.player.scrubTime = seg.clipIn + (globalTime - seg.start).coerceAtLeast(0f) * seg.timeScale
+        model.scene.resetPose()
+        actor.player.apply(model.scene)
+        model.scene.updateWorldTransforms()
+    }
+
     fun capture(state: ViewerState, width: Int, height: Int, transparent: Boolean, time: Float?): Bitmap? {
         val ids = IntArray(1)
         GLES30.glGenFramebuffers(1, ids, 0)
@@ -561,6 +534,77 @@ class SceneRenderer {
         return bitmap
     }
 
+    private fun drawMesh(actor: GpuActor, mesh: GpuMesh, state: ViewerState, outline: Boolean) {
+        val model = actor.gpu.model
+        val node = model.scene.nodes[mesh.nodeIndex]
+        val skinned = mesh.skinIndex >= 0 && mesh.skinIndex < actor.gpu.boneTextures.size
+        if (skinned) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + 1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, actor.gpu.boneTextures[mesh.skinIndex])
+            GLES30.glUniform1i(uBones, 1)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        }
+        GLES30.glUniform1i(uSkinned, if (skinned) 1 else 0)
+        if (skinned) {
+            GLES30.glUniformMatrix4fv(uModel, 1, false, actor.transform, 0)
+        } else {
+            val m = FloatArray(16)
+            Mat4.multiply(m, actor.transform, node.world)
+            GLES30.glUniformMatrix4fv(uModel, 1, false, m, 0)
+        }
+
+        for (p in mesh.primitives) {
+            val mat = if (p.materialIndex in model.materials.indices) model.materials[p.materialIndex] else null
+            GLES30.glUniform1f(uOutlineWidth, if (outline) 0.0035f * state.outlineScale else 0f)
+            GLES30.glUniform3f(uOutlineDirScale, 1f, 1f, 1f)
+            GLES30.glUniform1i(uIsOutline, if (outline) 1 else 0)
+            if (outline) {
+                GLES30.glUniform3f(uOutlineColor, 0.07f, 0.06f, 0.10f)
+            } else {
+                GLES30.glUniform4fv(uBaseColor, 1, mat?.baseColorFactor ?: floatArrayOf(1f, 1f, 1f, 1f), 0)
+                val texIndex = mat?.imageIndex ?: -1
+                val hasTex = texIndex >= 0 && texIndex < actor.gpu.textures.size && actor.gpu.textures[texIndex] != 0
+                if (hasTex) {
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, actor.gpu.textures[texIndex])
+                }
+                GLES30.glUniform1i(uHasTexture, if (hasTex) 1 else 0)
+                val alphaTest = if (mat != null && mat.alphaMode == "MASK") mat.alphaCutoff else 0f
+                GLES30.glUniform1f(uAlphaTest, alphaTest)
+                GLES30.glUniform1f(uOpacity, 1f)
+                GLES30.glUniform1f(uMorphWeight, if (mesh.role == MeshRole.MOUTH) mouthWeight(model, mesh, state) else 0f)
+            }
+            if (outline) GLES30.glUniform1f(uMorphWeight, 0f)
+
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.vbo)
+            val stride = 19 * 4
+            var offset = 0
+            GLES30.glEnableVertexAttribArray(0)
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, offset); offset += 12
+            GLES30.glEnableVertexAttribArray(1)
+            GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, offset); offset += 12
+            GLES30.glEnableVertexAttribArray(2)
+            GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, stride, offset); offset += 8
+            GLES30.glEnableVertexAttribArray(3)
+            GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, stride, offset); offset += 16
+            GLES30.glEnableVertexAttribArray(4)
+            GLES30.glVertexAttribPointer(4, 4, GLES30.GL_FLOAT, false, stride, offset); offset += 16
+            GLES30.glEnableVertexAttribArray(5)
+            GLES30.glVertexAttribPointer(5, 3, GLES30.GL_FLOAT, false, stride, offset)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.ibo)
+            GLES30.glDrawElements(p.drawMode, p.indexCount, GLES30.GL_UNSIGNED_INT, 0)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        }
+    }
+
+    private fun mouthWeight(model: LoadedModel, mesh: GpuMesh, state: ViewerState): Float {
+        if (!state.mouthEnabled) return 0f
+        val node = model.scene.nodes[mesh.nodeIndex]
+        if (node.morphWeights.isEmpty()) return 0f
+        return node.morphWeights[0].coerceIn(0f, 1f)
+    }
+
     private fun shouldDraw(mesh: GpuMesh, model: LoadedModel, state: ViewerState): Boolean {
         val node = model.scene.nodes[mesh.nodeIndex]
         return when (mesh.role) {
@@ -576,4 +620,14 @@ class SceneRenderer {
             else -> true
         }
     }
+
+    fun seekStage(seconds: Float) {
+        val s = stage ?: return
+        stageTime = seconds.coerceIn(0f, s.duration)
+        s.time = stageTime
+    }
+
+    fun stageDuration(): Float = stage?.duration ?: 0f
+
+    fun stageTime(): Float = stageTime
 }

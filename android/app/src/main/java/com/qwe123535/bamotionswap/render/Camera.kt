@@ -10,6 +10,10 @@ class Camera {
     var targetY = 0f
     var targetZ = 0f
     var distance = 3f
+    private var zoomTarget = 3f
+    private var yawVel = 0f
+    private var pitchVel = 0f
+    private var touching = false
     var yaw = 0f      // radians, around Y
     var pitch = 0.18f // radians, positive looks down
     var fovDegrees = 35f
@@ -28,18 +32,33 @@ class Camera {
         val radius = if (bounds.isValid) maxOf(bounds.radius, 0.25f) else 1f
         val half = Math.toRadians(fovDegrees.toDouble() / 2.0)
         distance = (radius / sin(half)).toFloat() / fill
+        zoomTarget = distance
         yaw = 0f
         pitch = 0.12f
+        yawVel = 0f
+        pitchVel = 0f
     }
 
     fun orbit(dx: Float, dy: Float) {
         yaw -= dx * 0.01f
         pitch += dy * 0.01f
         pitch = pitch.coerceIn(-1.45f, 1.45f)
+        yawVel = -dx * 0.01f
+        pitchVel = dy * 0.01f
+        touching = true
+    }
+
+    fun endTouch() {
+        touching = false
+    }
+
+    /** Keyboard-free camera buttons: rotate by a fixed step. */
+    fun rotateBy(radians: Float) {
+        yaw += radians
     }
 
     fun zoom(factor: Float) {
-        distance = (distance * factor).coerceIn(0.15f, 60f)
+        zoomTarget = (zoomTarget * factor).coerceIn(0.15f, 60f)
     }
 
     fun pan(dx: Float, dy: Float, viewHeight: Float) {
@@ -51,7 +70,19 @@ class Camera {
         targetZ += (-right[2] * dx * scale) + (up[2] * dy * scale)
     }
 
-    fun update(aspect: Float) {
+    fun update(aspect: Float, dt: Float = 1f / 60f) {
+        // inertia + smooth zoom so dragging and pinching feel less twitchy
+        if (!touching) {
+            if (Math.abs(yawVel) > 1e-5f || Math.abs(pitchVel) > 1e-5f) {
+                yaw += yawVel
+                pitch = (pitch + pitchVel).coerceIn(-1.45f, 1.45f)
+                yawVel *= 0.86f
+                pitchVel *= 0.86f
+                if (Math.abs(yawVel) < 1e-5f) yawVel = 0f
+                if (Math.abs(pitchVel) < 1e-5f) pitchVel = 0f
+            }
+        }
+        distance += (zoomTarget - distance) * 0.25f
         val cp = cos(pitch)
         val sp = sin(pitch)
         eye[0] = targetX + distance * cp * sin(yaw)

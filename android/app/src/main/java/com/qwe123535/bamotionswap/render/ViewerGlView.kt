@@ -63,6 +63,14 @@ class ViewerGlView @JvmOverloads constructor(
         queueEvent { renderer.submitModel(model) }
     }
 
+    fun submitStage(stage: com.qwe123535.bamotionswap.interaction.Stage?) {
+        queueEvent { renderer.submitStage(stage) }
+    }
+
+    fun setStageTime(seconds: Float) {
+        queueEvent { renderer.seekStage(seconds) }
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
@@ -89,6 +97,7 @@ class ViewerGlView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 pointerCount = 0
+                state.camera.endTouch()
             }
         }
         return true

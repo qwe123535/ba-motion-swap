@@ -121,19 +121,14 @@ fun ModelListPane(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             FilterChip(
-                selected = vm.tab == 0,
-                onClick = { vm.tab = 0 },
-                label = { Text("模型") },
-            )
-            FilterChip(
-                selected = vm.tab == 1,
-                onClick = { vm.tab = 1 },
-                label = { Text("动作来源") },
-            )
-            FilterChip(
                 selected = vm.onlyDownloaded,
                 onClick = { vm.onlyDownloaded = !vm.onlyDownloaded },
                 label = { Text("已下载") },
+            )
+            FilterChip(
+                selected = vm.onlyStudents,
+                onClick = { vm.onlyStudents = !vm.onlyStudents },
+                label = { Text("仅学生") },
             )
         }
 

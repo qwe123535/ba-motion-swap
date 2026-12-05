@@ -77,6 +77,65 @@ class ModelRepository(private val context: Context) {
             java.net.URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
         }
 
+    /** Downloads any file of the models repository by its repository-relative path. */
+    suspend fun downloadPath(relPath: String, onProgress: (Float) -> Unit = {}): File = withContext(Dispatchers.IO) {
+        val dest = File(cacheDir, "repo_" + relPath.replace(Regex("[^A-Za-z0-9._-]"), "_") + "." + (relPath.substringAfterLast('.', "bin")))
+        if (dest.exists() && dest.length() > 1024) return@withContext dest
+        var lastError: Exception? = null
+        for (url in urlCandidatesForPath(relPath)) {
+            val tmp = File(cacheDir, dest.name + ".part")
+            try {
+                Diagnostics.log("net", "try " + url)
+                val request = Request.Builder().url(url).header("User-Agent", "BAMotionSwap").build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("HTTP " + response.code)
+                    val body = response.body ?: throw IOException("empty body")
+                    val total = body.contentLength()
+                    body.byteStream().use { input ->
+                        tmp.outputStream().use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            var read = 0L
+                            var last = 0L
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                read += n
+                                if (total > 0 && read - last > 256 * 1024) { last = read; onProgress((read.toFloat() / total).coerceIn(0f, 1f)) }
+                            }
+                        }
+                    }
+                }
+                if (tmp.length() < 1024) throw IOException("truncated")
+                if (dest.exists()) dest.delete()
+                if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
+                onProgress(1f)
+                return@withContext dest
+            } catch (e: Exception) {
+                lastError = e
+                Diagnostics.log("net", "failed " + url + " -> " + e.message)
+                tmp.delete()
+            }
+        }
+        throw IOException("所有下载源均失败: " + (lastError?.message ?: ""), lastError)
+    }
+
+    private fun urlCandidatesForPath(path: String): List<String> {
+        val repo = manifest.repo
+        val commit = manifest.commit
+        val p = encodePath(path)
+        val raw = "https://raw.githubusercontent.com/$repo/$commit/$p"
+        return listOf(
+            raw,
+            "https://cdn.jsdelivr.net/gh/$repo@$commit/$p",
+            "https://ghproxy.net/$raw",
+            "https://gh-proxy.com/$raw",
+            "https://ghfast.top/$raw",
+            "https://raw.gitmirror.com/$repo/$commit/$p",
+            "https://github.moeyy.xyz/$raw",
+        )
+    }
+
     /** Downloads [entry], reporting 0..1 progress. Returns the cached file. */
     suspend fun download(entry: ModelEntry, onProgress: (Float) -> Unit = {}): File = withContext(Dispatchers.IO) {
         cachedFile(entry)?.let { return@withContext it }

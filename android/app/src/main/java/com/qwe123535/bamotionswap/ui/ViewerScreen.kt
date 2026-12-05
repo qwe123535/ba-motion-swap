@@ -1,6 +1,7 @@
 package com.qwe123535.bamotionswap.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -90,11 +91,20 @@ fun ViewerScreen(vm: ViewerViewModel) {
         while (true) {
             delay(120)
             val view = glView ?: continue
-            val p = view.state.player
-            duration = p.duration
-            currentTime = p.time
-            if (duration > 0f) timeFraction = (p.time / duration).coerceIn(0f, 1f)
-            isPlaying = p.playing
+            val renderer = view.rendererRef
+            val stageDur = renderer.stageDuration()
+            if (vm.stageMode && stageDur > 0f) {
+                duration = stageDur
+                currentTime = renderer.stageTime()
+                timeFraction = (currentTime / duration).coerceIn(0f, 1f)
+                isPlaying = true
+            } else {
+                val p = view.state.player
+                duration = p.duration
+                currentTime = p.time
+                if (duration > 0f) timeFraction = (p.time / duration).coerceIn(0f, 1f)
+                isPlaying = p.playing
+            }
         }
     }
 
@@ -214,6 +224,34 @@ fun ViewerScreen(vm: ViewerViewModel) {
             }
         }
 
+        // on-screen camera controls
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CameraButton("↺") { glView?.state?.camera?.rotateBy(-0.25f) }
+            CameraButton("↻") { glView?.state?.camera?.rotateBy(0.25f) }
+            CameraButton("＋") { glView?.state?.camera?.zoom(0.82f) }
+            CameraButton("－") { glView?.state?.camera?.zoom(1.22f) }
+            CameraButton("⤢") { vm.resetCamera() }
+        }
+
+        if (vm.stageMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 90.dp, end = 12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable { vm.exitStage() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text("退出互动", fontSize = 12.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+
         // bottom controls
         Column(
             modifier = Modifier
@@ -235,7 +273,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
                     value = timeFraction,
                     onValueChange = {
                         timeFraction = it
-                        vm.seekTo(it)
+                        if (vm.stageMode) vm.seekStage(it) else vm.seekTo(it)
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -301,10 +339,46 @@ fun ViewerScreen(vm: ViewerViewModel) {
 
     if (showList) {
         ModalBottomSheet(onDismissRequest = { showList = false }) {
-            Column(modifier = Modifier.fillMaxWidth().height(560.dp)) {
-                ModelListPane(vm = vm) { entry ->
-                    if (vm.tab == 0) vm.selectModel(entry) else vm.selectMotion(entry)
-                    showList = false
+            Column(modifier = Modifier.fillMaxWidth().height(600.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    androidx.compose.material3.FilterChip(
+                        selected = vm.tab == 0,
+                        onClick = { vm.tab = 0 },
+                        label = { Text("模型") },
+                    )
+                    androidx.compose.material3.FilterChip(
+                        selected = vm.tab == 1,
+                        onClick = { vm.tab = 1 },
+                        label = { Text("动作来源") },
+                    )
+                    androidx.compose.material3.FilterChip(
+                        selected = vm.tab == 2,
+                        onClick = { vm.tab = 2 },
+                        label = { Text("互动") },
+                    )
+                }
+                if (vm.tab == 2) {
+                    InteractionListPane(
+                        vm = vm,
+                        onPickCafe = { interaction ->
+                            vm.loadInteraction(interaction)
+                            showList = false
+                        },
+                        onPickVictory = { group ->
+                            vm.loadVictory(group)
+                            showList = false
+                        },
+                    )
+                } else {
+                    ModelListPane(vm = vm) { entry ->
+                        if (vm.tab == 0) vm.selectModel(entry) else vm.selectMotion(entry)
+                        showList = false
+                    }
                 }
             }
         }
@@ -367,6 +441,20 @@ fun ViewerScreen(vm: ViewerViewModel) {
 
     DisposableEffect(Unit) {
         onDispose { vm.glView = null }
+    }
+}
+
+@Composable
+private fun CameraButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 17.sp, color = MaterialTheme.colorScheme.primary)
     }
 }
 
