@@ -42,6 +42,14 @@ private class GpuModel(
 class SceneRenderer {
     private var charProgram = 0
     private var shadowProgram = 0
+    private var panoramaProgram = 0
+    private var panoramaVao = 0
+    private var panoramaTexture = 0
+    private var panoramaVersion = -1
+    private var pInvViewProj = -1
+    private var pCamPos = -1
+    private var pPano = -1
+    private val invViewProj = FloatArray(16)
     private var shadowVao = 0
     private var shadowVbo = 0
 
@@ -88,6 +96,13 @@ class SceneRenderer {
     fun setup() {
         charProgram = Gl.program(Shaders.CHARACTER_VERTEX, Shaders.CHARACTER_FRAGMENT)
         shadowProgram = Gl.program(Shaders.SHADOW_VERTEX, Shaders.SHADOW_FRAGMENT)
+        panoramaProgram = Gl.program(Shaders.PANORAMA_VERTEX, Shaders.PANORAMA_FRAGMENT)
+        pInvViewProj = GLES30.glGetUniformLocation(panoramaProgram, "uInvViewProj")
+        pCamPos = GLES30.glGetUniformLocation(panoramaProgram, "uCamPos")
+        pPano = GLES30.glGetUniformLocation(panoramaProgram, "uPano")
+        val panoIds = IntArray(1)
+        GLES30.glGenVertexArrays(1, panoIds, 0)
+        panoramaVao = panoIds[0]
 
         uViewProj = GLES30.glGetUniformLocation(charProgram, "uViewProj")
         uModel = GLES30.glGetUniformLocation(charProgram, "uModel")
@@ -319,11 +334,13 @@ class SceneRenderer {
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
         GLES30.glClearColor(bg[0], bg[1], bg[2], 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        drawPanorama(state)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
-        if (state.groundShadow && clearOverride == null) drawShadow(state, model)
+        // (the old ground shadow blob was removed: it read as a floor plane)
+
 
         GLES30.glUseProgram(charProgram)
         GLES30.glUniformMatrix4fv(uViewProj, 1, false, state.camera.viewProj, 0)
@@ -353,6 +370,52 @@ class SceneRenderer {
         }
 
         for (m in meshes) drawMesh(g, m, state, outline = false)
+    }
+
+    private fun drawPanorama(state: ViewerState) {
+        val bitmap = state.panoramaBitmap
+        if (bitmap != null) {
+            state.panoramaBitmap = null
+            if (panoramaTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(panoramaTexture), 0)
+            panoramaTexture = createTextureFromBitmap(bitmap, repeat = true)
+            panoramaVersion = state.panoramaVersion
+            bitmap.recycle()
+        }
+        if (!state.panoramaEnabled || panoramaTexture == 0) return
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthMask(false)
+        GLES30.glUseProgram(panoramaProgram)
+        com.qwe123535.bamotionswap.engine.Mat4.invert(invViewProj, state.camera.viewProj)
+        GLES30.glUniformMatrix4fv(pInvViewProj, 1, false, invViewProj, 0)
+        GLES30.glUniform3fv(pCamPos, 1, state.camera.eye, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, panoramaTexture)
+        GLES30.glUniform1i(pPano, 0)
+        GLES30.glBindVertexArray(panoramaVao)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        GLES30.glBindVertexArray(0)
+        GLES30.glDepthMask(true)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+    }
+
+    private fun createTextureFromBitmap(bmp: Bitmap, repeat: Boolean): Int {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val buf = ByteBuffer.allocateDirect(bmp.width * bmp.height * 4).order(ByteOrder.nativeOrder())
+        bmp.copyPixelsToBuffer(buf)
+        buf.position(0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, bmp.width, bmp.height, 0,
+            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf
+        )
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        val wrap = if (repeat) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, wrap)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        return ids[0]
     }
 
     private fun drawShadow(state: ViewerState, model: LoadedModel) {

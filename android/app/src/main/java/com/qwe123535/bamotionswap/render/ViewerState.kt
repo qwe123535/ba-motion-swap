@@ -37,6 +37,11 @@ class ViewerState {
 
     @Volatile var mouthEnabled = true
 
+    /** Set by the UI; the renderer uploads it as the equirectangular background and clears it. */
+    @Volatile var panoramaBitmap: android.graphics.Bitmap? = null
+    @Volatile var panoramaEnabled = true
+    @Volatile var panoramaVersion = 0
+
     /** Set by the UI after changing the model; the renderer resets the camera once. */
     @Volatile var frameRequested = false
 }

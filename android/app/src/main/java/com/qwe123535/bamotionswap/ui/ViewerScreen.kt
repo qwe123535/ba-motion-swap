@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.viewinterop.AndroidView
 import com.qwe123535.bamotionswap.render.ViewerGlView
 import kotlinx.coroutines.delay
@@ -70,6 +72,9 @@ fun ViewerScreen(vm: ViewerViewModel) {
     var currentTime by remember { mutableStateOf(0f) }
     var duration by remember { mutableStateOf(0f) }
     var glView by remember { mutableStateOf<ViewerGlView?>(null) }
+    val panoramaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) vm.importPanorama(uri)
+    }
 
     LaunchedEffect(vm.currentModel?.name) {
         if (vm.currentModel != null) {
@@ -91,7 +96,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
     }
 
     LaunchedEffect(
-        vm.shaderToon, vm.outlines, vm.groundShadow, vm.haloMode, vm.headgearMode,
+        vm.shaderToon, vm.outlines, vm.haloMode, vm.headgearMode,
         vm.propsMode, vm.mouthEnabled, vm.background, vm.speed, vm.loop, vm.motionSwap, vm.motionModel
     ) {
         vm.applySettings()
@@ -276,7 +281,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
 
     if (showSettings) {
         ModalBottomSheet(onDismissRequest = { showSettings = false }) {
-            SettingsSheet(vm)
+            SettingsSheet(vm, panoramaPicker)
         }
     }
 
@@ -321,7 +326,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
 }
 
 @Composable
-private fun SettingsSheet(vm: ViewerViewModel) {
+private fun SettingsSheet(vm: ViewerViewModel, panoramaPicker: androidx.activity.result.ActivityResultLauncher<String>) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -345,7 +350,6 @@ private fun SettingsSheet(vm: ViewerViewModel) {
         Spacer(Modifier.height(4.dp))
         SettingSwitch("卡通着色（Toon）", vm.shaderToon) { vm.shaderToon = it }
         SettingSwitch("描边", vm.outlines) { vm.outlines = it }
-        SettingSwitch("地面阴影", vm.groundShadow) { vm.groundShadow = it }
         SettingSwitch("嘴型动画", vm.mouthEnabled) { vm.mouthEnabled = it }
         SettingSwitch("切换模型时保持相机", vm.keepCamera) { vm.keepCamera = it }
         Spacer(Modifier.height(8.dp))
@@ -388,6 +392,12 @@ private fun SettingsSheet(vm: ViewerViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.clearAllDownloads() }) { Text("清空所有下载") }
             Button(onClick = { vm.clearMotion() }) { Text("取消动作来源") }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("360° 场景背景", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { panoramaPicker.launch("image/*") }) { Text("导入全景图") }
+            Button(onClick = { vm.clearPanorama() }) { Text("清除背景") }
         }
         Spacer(Modifier.height(8.dp))
         Button(onClick = { vm.exportDiagnostics() }) { Text("导出诊断日志到「下载」") }

@@ -65,7 +65,6 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     var shaderToon by mutableStateOf(prefs.toonShading)
     var outlines by mutableStateOf(prefs.outlines)
-    var groundShadow by mutableStateOf(prefs.groundShadow)
     var haloMode by mutableStateOf(prefs.haloMode)
     var headgearMode by mutableStateOf(prefs.headgearMode)
     var propsMode by mutableStateOf(prefs.propsMode)
@@ -152,16 +151,25 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 Diagnostics.log("load", "parsed ${entry.name}: meshes=${model.meshes.size} clips=${model.clips.size} skins=${model.skeletons.size} h=${model.height}")
                 if (isMotion) {
                     motionModel = model
+                    motionSwap = true
+                    clips = model.clips
+                    clipIndex = 0
                     val view = glView
                     if (view != null) {
                         view.state.motionModel = model
                         view.state.motionSwap = true
                         view.state.motionPlayer.setClip(model.clips.firstOrNull())
-                        view.state.motionPlayer.playing = true
+                        view.state.motionPlayer.playing = playing
+                        view.state.motionPlayer.speed = speed
+                        view.state.motionPlayer.loop = loop
                     }
                 } else {
                     currentModel = model
-                    clips = model.clips
+                    if (motionModel != null && motionSwap) {
+                        clips = motionModel!!.clips
+                    } else {
+                        clips = model.clips
+                    }
                     clipIndex = 0
                     val view = glView
                     if (view != null) {
@@ -189,8 +197,16 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     fun selectClip(index: Int) {
         if (index !in clips.indices) return
         clipIndex = index
-        glView?.state?.player?.setClip(clips[index])
-        glView?.state?.player?.playing = playing
+        val view = glView ?: return
+        if (motionSwap && motionModel != null) {
+            view.state.motionPlayer.setClip(clips[index])
+            view.state.motionPlayer.playing = playing
+            view.state.motionPlayer.speed = speed
+            view.state.motionPlayer.loop = loop
+        } else {
+            view.state.player.setClip(clips[index])
+            view.state.player.playing = playing
+        }
     }
 
     fun togglePlay() {
@@ -200,15 +216,15 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun seekTo(fraction: Float) {
         val view = glView ?: return
-        val duration = view.state.player.duration
-        view.state.player.time = (fraction * duration).coerceIn(0f, duration)
+        val p = if (motionSwap && motionModel != null) view.state.motionPlayer else view.state.player
+        val duration = p.duration
+        p.time = (fraction * duration).coerceIn(0f, duration)
     }
 
     fun applySettings() {
         val st = glView?.state ?: return
         st.toonShading = shaderToon
         st.outlines = outlines
-        st.groundShadow = groundShadow
         st.haloMode = haloMode
         st.headgearMode = headgearMode
         st.propsMode = propsMode
@@ -221,7 +237,6 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         st.motionModel = motionModel
         prefs.toonShading = shaderToon
         prefs.outlines = outlines
-        prefs.groundShadow = groundShadow
         prefs.haloMode = haloMode
         prefs.headgearMode = headgearMode
         prefs.propsMode = propsMode
@@ -303,6 +318,37 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 Diagnostics.log("selftest-fail", Diagnostics.stackTrace(t))
             }
         }
+    }
+
+    fun importPanorama(uri: android.net.Uri) {
+        viewModelScope.launch {
+            try {
+                val bmp = withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+                        android.graphics.BitmapFactory.decodeStream(it)
+                    }
+                }
+                if (bmp != null) {
+                    val scaled = if (bmp.width > 4096) {
+                        android.graphics.Bitmap.createScaledBitmap(bmp, 4096, (bmp.height * 4096 / bmp.width).coerceAtLeast(1), true)
+                    } else bmp
+                    val view = glView ?: return@launch
+                    view.state.panoramaVersion = view.state.panoramaVersion + 1
+                    view.state.panoramaEnabled = true
+                    view.state.panoramaBitmap = scaled
+                } else {
+                    error = "无法解码这张图片"
+                }
+            } catch (t: Throwable) {
+                error = t.message ?: t.toString()
+            }
+        }
+    }
+
+    fun clearPanorama() {
+        val view = glView ?: return
+        view.state.panoramaEnabled = false
+        view.state.panoramaBitmap = null
     }
 
     fun exportDiagnostics() {

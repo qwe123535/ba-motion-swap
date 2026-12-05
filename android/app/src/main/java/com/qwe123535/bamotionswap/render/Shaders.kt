@@ -124,6 +124,31 @@ void main() {
 }
 """
 
+    val PANORAMA_VERTEX = """#version 300 es
+precision highp float;
+out vec2 vNdc;
+void main() {
+    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    vNdc = p;
+    gl_Position = vec4(p, 1.0, 1.0);
+}
+"""
+
+    val PANORAMA_FRAGMENT = """#version 300 es
+precision highp float;
+in vec2 vNdc;
+uniform mat4 uInvViewProj;
+uniform vec3 uCamPos;
+uniform sampler2D uPano;
+out vec4 fragColor;
+void main() {
+    vec4 p = uInvViewProj * vec4(vNdc, 1.0, 1.0);
+    vec3 dir = normalize(p.xyz / p.w - uCamPos);
+    vec2 uv = vec2(atan(dir.z, dir.x) * 0.15915494 + 0.5, asin(clamp(dir.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+    fragColor = vec4(texture(uPano, uv).rgb, 1.0);
+}
+"""
+
     val SHADOW_VERTEX = """#version 300 es
 precision highp float;
 layout(location = 0) in vec2 aPos;
