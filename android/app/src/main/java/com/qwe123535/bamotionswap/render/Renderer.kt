@@ -6,6 +6,7 @@ import android.opengl.GLES30
 import android.util.Log
 import com.qwe123535.bamotionswap.engine.LoadedModel
 import com.qwe123535.bamotionswap.engine.MeshRole
+import com.qwe123535.bamotionswap.swap.MotionSwap
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -288,10 +289,20 @@ class SceneRenderer {
         val model = g.model
 
         // advance animation and pose
-        state.player.advance(1f / 60f)
-        model.scene.resetPose()
-        state.player.apply(model.scene)
-        model.scene.updateWorldTransforms()
+        val dt = 1f / 60f
+        val donor = state.motionModel
+        if (state.motionSwap && donor != null && MotionSwap.canSwap(model) && MotionSwap.canSwap(donor)) {
+            state.motionPlayer.advance(dt)
+            donor.scene.resetPose()
+            state.motionPlayer.apply(donor.scene)
+            donor.scene.updateWorldTransforms()
+            MotionSwap.apply(model, donor)
+        } else {
+            state.player.advance(dt)
+            model.scene.resetPose()
+            state.player.apply(model.scene)
+            model.scene.updateWorldTransforms()
+        }
         updateBones(g)
 
         val aspect = if (height > 0) width.toFloat() / height.toFloat() else 1f

@@ -36,9 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qwe123535.bamotionswap.data.ModelEntry
-import java.util.concurrent.ConcurrentHashMap
 
-private val iconCache = ConcurrentHashMap<String, androidx.compose.ui.graphics.ImageBitmap?>()
+private val iconCache = java.util.Collections.synchronizedMap(HashMap<String, androidx.compose.ui.graphics.ImageBitmap?>())
 
 @Composable
 fun ModelIconFromAssets(path: String, size: Int = 44) {

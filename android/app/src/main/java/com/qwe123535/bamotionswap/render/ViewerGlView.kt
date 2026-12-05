@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import com.qwe123535.bamotionswap.Diagnostics
 import com.qwe123535.bamotionswap.engine.LoadedModel
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -39,7 +40,12 @@ class ViewerGlView @JvmOverloads constructor(
         preserveEGLContextOnPause = true
         setRenderer(object : GLSurfaceView.Renderer {
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-                renderer.setup()
+                try {
+                    renderer.setup()
+                    Diagnostics.log("gl", "renderer ready: " + GLES30.glGetString(GLES30.GL_VERSION))
+                } catch (t: Throwable) {
+                    Diagnostics.log("gl-setup", Diagnostics.stackTrace(t))
+                }
             }
 
             override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {

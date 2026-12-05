@@ -21,6 +21,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diagnostics.log("ui", "MainActivity.onCreate")
         enableEdgeToEdge()
         setContent {
             val theme = remember { mutableStateOf(viewModel.prefs.theme) }
