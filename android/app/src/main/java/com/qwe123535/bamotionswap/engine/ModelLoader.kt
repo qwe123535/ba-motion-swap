@@ -90,7 +90,9 @@ object ModelLoader {
                 val ni = skin.joints[j]
                 if (ni in nodes.indices) nodes[ni].name else "joint$j"
             }
-            skeletons.add(Skeleton(skin.joints, names, ibm))
+            // +1: scene.nodes[0] is the synthetic root added above.
+            val jointNodes = IntArray(skin.joints.size) { skin.joints[it] + 1 }
+            skeletons.add(Skeleton(jointNodes, names, ibm))
         }
 
         val meshes = ArrayList<MeshData>()
@@ -150,7 +152,7 @@ object ModelLoader {
             meshes.add(
                 MeshData(
                     name = meshDef.name,
-                    nodeIndex = nodeIdx,
+                    nodeIndex = nodeIdx + 1,
                     skinIndex = node.skinIndex,
                     primitives = prims,
                     role = if (headgear) MeshRole.HEADGEAR else role,
@@ -165,12 +167,14 @@ object ModelLoader {
         // what the nodes already hold before any clip is applied).
         val bounds = Aabb()
         val tmp = FloatArray(3)
+        val identity = FloatArray(16).also { Mat4.identity(it) }
         for (m in meshes) {
             if (m.role == MeshRole.MOUTH) continue
-            val node = scene.nodes[m.nodeIndex]
+            // A skinned mesh is posed by its skeleton, so its own node transform does not apply.
+            val matrix = if (m.skinIndex >= 0) identity else scene.nodes[m.nodeIndex].world
             for (p in m.primitives) {
                 for (v in 0 until p.vertexCount) {
-                    Mat4.transformPoint(tmp, node.world, p.positions[v * 3], p.positions[v * 3 + 1], p.positions[v * 3 + 2])
+                    Mat4.transformPoint(tmp, matrix, p.positions[v * 3], p.positions[v * 3 + 1], p.positions[v * 3 + 2])
                     bounds.add(tmp[0], tmp[1], tmp[2])
                 }
             }

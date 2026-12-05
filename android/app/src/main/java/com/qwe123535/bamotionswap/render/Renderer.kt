@@ -285,7 +285,13 @@ class SceneRenderer {
                 Log.e("SceneRenderer", "upload failed", t)
             }
         }
-        val g = gpu ?: return
+        val g = gpu
+        if (g == null) {
+            val bgc = state.backgroundColor
+            GLES30.glClearColor(bgc[0], bgc[1], bgc[2], 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+            return
+        }
         val model = g.model
 
         // advance animation and pose
