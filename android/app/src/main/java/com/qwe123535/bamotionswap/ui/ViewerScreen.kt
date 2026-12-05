@@ -166,6 +166,10 @@ fun ViewerScreen(vm: ViewerViewModel) {
                         showMenu = false
                         vm.swapModelAndMotion()
                     })
+                    DropdownMenuItem(text = { Text("复制分享链接") }, onClick = {
+                        showMenu = false
+                        vm.copyShareLink()
+                    })
                     DropdownMenuItem(text = { Text("清除本模型下载") }, onClick = {
                         showMenu = false
                         vm.current?.let { vm.deleteDownload(it) }
@@ -209,6 +213,8 @@ fun ViewerScreen(vm: ViewerViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                TextButton(onClick = { vm.stepFrame(-1) }) { Text("◀", fontSize = 13.sp) }
+                TextButton(onClick = { vm.stepFrame(1) }) { Text("▶", fontSize = 13.sp) }
                 TextButton(onClick = { showClips = true }) {
                     Text(vm.currentClip?.name ?: "动画", fontSize = 12.sp, maxLines = 1)
                 }
@@ -324,6 +330,19 @@ private fun SettingsSheet(vm: ViewerViewModel) {
     ) {
         Text("显示设置", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         Spacer(Modifier.height(8.dp))
+        Text("主题", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统").forEach { (value, label) ->
+                TextButton(onClick = { vm.setTheme(value) }) {
+                    Text(
+                        label,
+                        fontSize = 12.sp,
+                        fontWeight = if (vm.theme == value) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
         SettingSwitch("卡通着色（Toon）", vm.shaderToon) { vm.shaderToon = it }
         SettingSwitch("描边", vm.outlines) { vm.outlines = it }
         SettingSwitch("地面阴影", vm.groundShadow) { vm.groundShadow = it }

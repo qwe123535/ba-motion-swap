@@ -74,6 +74,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var background by mutableStateOf(prefs.background)
     var motionSwap by mutableStateOf(false)
 
+    var theme by mutableStateOf(prefs.theme)
+        private set
+
     var cachedBytes by mutableStateOf(0L)
         private set
 
@@ -230,6 +233,56 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearError() { error = null }
+
+    fun setTheme(value: String) {
+        theme = value
+        prefs.theme = value
+    }
+
+    fun stepFrame(frames: Int) {
+        val view = glView ?: return
+        val p = view.state.player
+        val dt = (1f / 30f) * frames
+        var t = p.time + dt
+        if (p.duration > 0f) {
+            while (t < 0f) t += p.duration
+            while (t > p.duration) t -= p.duration
+        } else {
+            t = 0f
+        }
+        p.time = t
+        p.playing = false
+        playing = false
+    }
+
+    fun shareLink(): String {
+        val model = current?.name ?: return ""
+        val sb = StringBuilder("bamotionswap://view?model=")
+        sb.append(java.net.URLEncoder.encode(model, "UTF-8"))
+        motion?.let { sb.append("&motion=").append(java.net.URLEncoder.encode(it.name, "UTF-8")) }
+        currentClip?.let { sb.append("&anim=").append(java.net.URLEncoder.encode(it.name, "UTF-8")) }
+        return sb.toString()
+    }
+
+    fun copyShareLink(): String {
+        val link = shareLink()
+        if (link.isEmpty()) return ""
+        val cm = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("BA Motion Swap", link))
+        return link
+    }
+
+    fun openFromLink(uri: android.net.Uri?) {
+        if (uri == null) return
+        val modelName = uri.getQueryParameter("model") ?: return
+        val m = manifest ?: return
+        m.byName[modelName]?.let { selectModel(it) }
+        uri.getQueryParameter("motion")?.let { name -> m.byName[name]?.let { selectMotion(it) } }
+        uri.getQueryParameter("anim")?.let { name ->
+            val index = clips.indexOfFirst { it.name == name }
+            if (index >= 0) selectClip(index)
+        }
+    }
 
     /** Renders the current model once and saves it to Downloads, so rendering can be verified. */
     fun selfTestCapture() {
