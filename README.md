@@ -1,96 +1,84 @@
-# Blue Archive Model Viewer
+# 碧蓝档案 模型查看器 · Android 原生版
 
-A static, single-page 3D viewer for Blue Archive student models. It runs entirely in the browser, so it can be hosted on GitHub Pages.
+Blue Archive 学生模型浏览与动作互换工具，**原生 Android 应用**（Kotlin + OpenGL ES 3.0），
+不是网页套壳：GLB 解析、骨骼蒙皮、动画采样、动作互换、着色与描边全部由本项目的原生渲染管线完成。
 
-- Models are streamed from [kotonbu/BlueArchiveModels](https://github.com/kotonbu/BlueArchiveModels) (a fork of [lihaohong6/BlueArchiveModels](https://github.com/lihaohong6/BlueArchiveModels) with extra models, animations and fixes), pinned to the commit recorded in `models.json`.
-- **Mix and match:** play any student's animations on any other student. Use the sidebar's **Motion** tab, or the "Motion from" chip. The motion student plays the animation, and each bone's world-space rotation (relative to rest) is copied onto the shown model every frame, with root movement scaled to the model's height. The motion student's weapon and props come along, and the model's mouth plays the motion student's mouth shapes and textures. Bones only the model has (unique hair, tails) follow the model's own idle.
-- **Interactions** (the menu under Animation):
-  - **Furniture:** the game's cafe furniture interactions, with the furniture and every participating student. Shared interactions load the other students too, and where the game splits a piece's seats into separate groups (the Tea Party Table, the Mission Desk…) an "all together" version is added. Furniture names come from SchaleDB (`furniture-names.json`).
-  - **Victory:** paired victory poses (`Victory_Start/End_Interaction`), grouped per `victory-interactions.json` (from the game's CharacterVictoryInteraction table, plus groups that table doesn't list yet).
-  - Any participant can be played by any model (pick from the list via their pill; motion swap does the rest), each with its own halo and props settings, and interactions keep running when the main model changes.
-- 2D icons from [SchaleDB](https://schaledb.com), and the [Blue Archive wiki](https://bluearchive.fandom.com) for characters SchaleDB lacks, bundled in `icons/`.
-- Each model is downloaded once and kept in the browser's Cache Storage. Later visits load it instantly, with no network request.
-- Every built-in animation is listed: Cafe, Formation, Exs, Normal/Kneel attacks, Victory, and more.
-- Controls: play/pause, scrubbing, speed and loop. **Keep camera** (on by default, remembered) leaves the view where it is when you switch students; **Reset camera** reframes.
-- Mouth shapes can be animated or forced.
-- Shader mode selector: **Simple Toon**, **Blue Archive (MX)** (WebGL/GLSL port of [MozziDog/BlueArchiveShaders](https://github.com/MozziDog/BlueArchiveShaders) with `MX_C-Body`, `MX_C-Face`, `MX_C-Hair`, `MX_C-EyeMouth`, `MX_C-Eyebrow`, `MX_C-Halo`, colored outlines, and a live `⚙` tuning panel), or **Standard (GLB)**; outlines can be toggled; the halo and headgear (hats, masks, glasses, headsets) can each come from the model, the motion student, or be hidden; accessories (e.g. bags) and props can be hidden. The background colour is remembered.
-- **Export** dialog, rendered frame by frame off screen (any size up to 3840 px, viewport or fixed aspect, optional transparent background and ground shadow; framing either "Fit to model" — the model's bounds over the whole exported range, with adjustable padding — or the current view):
-  - **PNG** still (or copy to clipboard)
-  - **APNG** (lossless, full transparency)
-  - **GIF** (shared palette, 1-bit transparency)
-  - **Animated WebP** (needs a browser that encodes WebP: Chrome, Edge, Firefox)
-  - **WebM** video (VP9 via WebCodecs; transparency is stored as an alpha side stream)
-  - Animated exports take a frame rate and a start/end range, and play at the current speed.
-- Links are shareable: `#model=Yuuka&motion=Hoshino&anim=Exs`, or with an interaction `#model=Hibiki+(Cheerleader)&furniture=<id>&with=<slot>:<model>`.
-- Light / dark / system theme, a random-pick button (model or motion, within the current search), a swap button for model ⇄ motion student, and frame-by-frame stepping.
-- Keyboard shortcuts (press <kbd>?</kbd> in the app for the list): Space play/pause, ←/→ step a frame (Shift: 10), L loop, R reset camera, F face close-up, X swap, N random, M Model/Motion tab, / search, S student list, H controls, T theme, E export.
+本项目是 [kotonbu/ba-motion-swap](https://github.com/kotonbu/ba-motion-swap)（网页版）的 Android 原生移植。
+网页版源码仍保留在仓库根目录（`index.html` / `app.js` 等），本应用的工程在 [`android/`](android/)。
 
-three.js 0.182.0 is loaded from jsDelivr via an import map. There is no build step.
+- **下载**：前往 [Releases](https://github.com/qwe123535/ba-motion-swap/releases) 下载 `app-release.apk`
+- **当前版本**：1.1（versionCode 2）
+- **系统要求**：Android 8.0（API 26）及以上，需要 OpenGL ES 3.0
 
-## FAQ
+## 功能
 
-### A student looks wrong when using another student's motion. Will you fix it?
+| 功能 | 说明 |
+| --- | --- |
+| 模型浏览 | 334 个学生 / NPC / 载具模型，内置图标，支持搜索与筛选 |
+| 原生渲染 | 自研 GLB 解析器 + GLES3 骨骼蒙皮（最多 4 骨影响/顶点）、形变目标（嘴型）、卡通着色、描边 |
+| 动画播放 | 播放 / 暂停 / 拖动时间轴 / 变速 / 循环 / 逐帧步进 |
+| 动作互换 | 任选一个模型作为「动作来源」，其动画按世界空间旋转逐帧转移到当前模型，身高按比例缩放 |
+| 显示开关 | 光环 / 头饰 / 道具 / 嘴型动画 / 描边 / 卡通着色 |
+| 360° 背景 | 从相册导入等距柱状全景图作为场景背景 |
+| 主题 | 深色 / 浅色 / 跟随系统 |
+| 导出 | PNG 静帧、GIF、APNG、WebM（VP9），支持透明背景与自定义尺寸 |
+| 分享链接 | 复制 `bamotionswap://view?model=...&motion=...&anim=...` 深链 |
+| 本地缓存 | 模型下载一次后缓存在本机，离线可复用 |
+| 诊断 | 崩溃与运行日志写入「下载/BA-MotionSwap/」，便于反馈问题 |
 
-Usually not, for two reasons.
+## 模型资源
 
-**1. The animations weren't made for that body.** Each animation in the game is made for one student's model: their height, body shape, hair, clothes and props. A motion swap copies one student's animation onto another student's skeleton bone by bone. When the two are built differently, you get things like:
+模型从 [kotonbu/BlueArchiveModels](https://github.com/kotonbu/BlueArchiveModels) 拉取，
+版本固定为 `models.json` 中记录的 commit（`bfd8d00e082f9b026d6736557b9ee68c70cb7a5d`），
+文件通过 `raw.githubusercontent.com` 按需下载。
 
-- arms or legs passing through skirts, coats, wings, tails or long hair
-- hands that don't line up with a weapon or prop, or props floating in the air
-- extra parts (wings, tails, jackets, hoods) that stay still or bend oddly, because the motion student doesn't have them
-- feet sliding or floating, or students sitting above or inside furniture, because of height differences
-- faces and mouths that don't match, since expressions are tied to each student's own model
+考虑到部分网络环境无法直连，下载时会依次尝试多个镜像（jsDelivr、ghproxy、gh-proxy、ghfast、
+gitmirror、moeyy 等），任意一个成功即缓存到本地。
 
-None of these are bugs in the usual sense. The viewer is doing what you asked: playing animations on a model they were never made for.
+模型与素材版权归 Nexon Games / Yostar 所有，本项目仅用于浏览公开仓库中的文件。
 
-**2. There are far too many combinations to check.** With over 300 students able to take each other's motions, there are:
+## 构建
 
-- about **8 million** single-student combinations (student × motion × animation × headgear setting)
-- about **1.8 trillion** once multi-student furniture, victory and field interactions are counted, where each slot can hold any student
+构建全部在 GitHub Actions 云端完成（`.github/workflows/android.yml`），不需要本地安装 Android SDK：
 
-Fixing one pairing by hand often breaks another, and there's no way to test even a small share of them. Problems that only show up with one particular combination will generally be left as they are.
+- 推送到 `main` 自动构建 Release APK，并发布到 `latest-build` 这个滚动 Release
+- 构建失败时会把 Gradle 日志发布到 `build-log` Release，方便排查
 
-**What I *will* look at:**
-
-- a student who doesn't animate correctly with **their own** motions
-- the viewer crashing, failing to load, or a model stuck in a T-pose
-- problems that affect **many** students or swaps the same way, such as a whole type of prop, hair or headgear behaving wrongly across the board
-
-If you're not sure which kind your bug is, check the student with their own motion first. If it looks right there, it's a motion-swap limitation.
-
-## Run locally
+本地构建（需要 JDK 17 + Android SDK）：
 
 ```sh
-python3 -m http.server 8000
-# open http://127.0.0.1:8000/
+cd android
+./gradlew :app:assembleRelease
 ```
 
-Opening `index.html` as a `file://` URL won't work, because ES modules and Cache Storage need http(s).
+APK 使用仓库内自带的签名密钥（`android/app/keystore/release.jks`）签名，因此后续版本可直接覆盖安装升级。
 
-## Publish on GitHub Pages
+## 目录结构
 
-1. Push this folder as the root of a repository.
-2. Under **Settings → Pages**, choose **Deploy from a branch**, pick `main` and `/ (root)`.
-3. The site appears at `https://<user>.github.io/<repo>/`. All paths are relative, so it works under the subfolder.
-
-## Update the model list
-
-```sh
-python3 tools/make_manifest.py --check   # compare the fork's latest commit with models.json, write nothing
-python3 tools/make_manifest.py           # rewrite models.json from kotonbu/BlueArchiveModels, fetch new SchaleDB icons
+```
+android/            Android 原生应用工程
+  app/src/main/java/com/qwe123535/bamotionswap/
+    gltf/           GLB / glTF 2.0 解析
+    engine/         场景图、骨骼、动画采样、模型装配
+    render/         GLES3 渲染器、着色器、相机、离屏捕获
+    swap/           动作互换（世界空间旋转转移）
+    export/         GIF / APNG / WebM 编码器
+    data/           模型清单、下载与缓存、设置
+    ui/             Jetpack Compose 中文界面
+index.html app.js   原网页版（保留）
+models.json         模型清单（与网页版共用）
 ```
 
-Commit the new `models.json`. Models that changed get new URLs (new commit), so browsers download them fresh. Old copies stay cached until the visitor uses "Clear downloads".
+## 已知限制
 
-New characters SchaleDB has no student icon for need a wiki icon saved as `icons/npc_<name>.webp` and an entry in `WIKI_ICONS` in the script; it reports any model left without an icon. `EXCLUDE` lists models in the repository that the viewer leaves out, and `BASE` groups files named differently from their student.
+- 家具互动、胜利动作等多角色互动场景尚未在原生版实现（网页版有）。
+- MX 着色器为简化版：卡通着色 + 描边 + 边缘光，未移植网页版的 `MX_C-*` 多 pass。
+- 动作互换时，动作者的武器/道具不会跟随（网页版会一并带过来）。
 
-## Notes
+## 贡献者
 
-- Six variants are the same 3D model as another entry and only add animations (e.g. Arisu (Battle) (Carrier), Toki (Battle) (Scenario)). They're hidden from the list, and their clips appear in the main entry's animation list with a suffix like "Idle (Carrier)". The table is `MERGE` in `tools/make_manifest.py`.
-- Some models contain alternate copies of parts that the game switches between (e.g. Kisaki's `Body02`, Niko's `Hand02`, Shigure (Hot Spring)'s cut-in body, Tsukuyo's tree disguise). The files only mark these with a `switchN` extra, so the viewer hides an alternate when it's a higher-numbered twin sitting on top of another part, or a second full body (head-to-feet) next to the plain `…_Body`.
-- Icons are matched to models by name, translating the model repo's outfit names to SchaleDB's ("Bunny Girl" → "Bunny", "Battle" → "Armed", …). Model-only variants such as "(Carrier)" or "(Cut-in)" use their outfit's icon. Characters SchaleDB has no student icon for (bosses, NPCs, mobs) use icons from the [Blue Archive wiki](https://bluearchive.fandom.com), saved as `icons/npc_*.webp`.
-- A few models have a second body with its own mouths (Shigure (Hot Spring)'s cut-in body, Tsukuyo's disguise), named `Mouth2_…`. Each mouth set follows the body that shares its skeleton and is hidden with it.
-- **Simple Toon** is a generic 3-band toon approximation; **Blue Archive (MX)** ports [MozziDog/BlueArchiveShaders](https://github.com/MozziDog/BlueArchiveShaders) (`MX_C-*` passes + distance-adaptive tinted outlines) using procedural fallbacks where the source GLBs lack mask/hair-specular textures.
-- **Furniture interactions** come from the fork's `furniture/` folder: the furniture models, each student's interaction motions, and `cafe_interactions.json`, which holds every interaction's timeline (clip segments for the furniture and each student, and mouth changes). The viewer splices each timeline into one looping clip per participant. Where the game splits one piece's seats into separate groups (the Tea Party Table, the Mission Desk…), an "all together" version is added. The timelines' prop show/hide events and spawned effects aren't reproduced.
-- **Victory interactions** stand on the game's own victory stage: the slot transforms that `Timeline_Victory`'s timeline applies at runtime (slots 1–4 in a shallow arc, left to right from the camera, each turned slightly inward; Special slots 5 and 6 share the spots of slots 2 and 3), with each student's clip playing relative to her slot. Groups come from the game's `CharacterVictoryInteractionExcel` table (via a 2025 public copy). Newer groups that copy doesn't list follow the same rule: Strikers in slots 2–4, a Special in slot 5.
-- Model assets belong to their respective owners (Nexon Games / Yostar). This project only views files hosted by the repository above.
+见 [CONTRIBUTORS.md](CONTRIBUTORS.md)。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。

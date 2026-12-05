@@ -1,6 +1,8 @@
 package com.qwe123535.bamotionswap.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -137,10 +140,33 @@ fun ViewerScreen(vm: ViewerViewModel) {
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     val subtitle = buildString {
-                        if (vm.motionSwap && vm.motion != null) append("动作来自 ${vm.motion?.name}")
-                        else append(vm.currentClip?.name ?: "无动画")
+                        if (vm.motionSwap && vm.motion != null) append("动作来自 ${vm.motion?.name} · ")
+                        append(vm.currentClip?.name ?: "无动画")
                     }
                     Text(text = subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                vm.tab = 1
+                                showList = true
+                            },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                if (vm.motion != null) "换动作来源" else "选择动作来源",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        if (vm.motion != null) {
+                            TextButton(
+                                onClick = { vm.clearMotion() },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            ) {
+                                Text("取消", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.width(6.dp))
@@ -169,7 +195,12 @@ fun ViewerScreen(vm: ViewerViewModel) {
                     })
                     DropdownMenuItem(text = { Text("模型 ⇄ 动作 互换") }, onClick = {
                         showMenu = false
-                        vm.swapModelAndMotion()
+                        if (vm.motion == null) {
+                            vm.tab = 1
+                            showList = true
+                        } else {
+                            vm.swapModelAndMotion()
+                        }
                     })
                     DropdownMenuItem(text = { Text("复制分享链接") }, onClick = {
                         showMenu = false
@@ -280,8 +311,22 @@ fun ViewerScreen(vm: ViewerViewModel) {
     }
 
     if (showSettings) {
-        ModalBottomSheet(onDismissRequest = { showSettings = false }) {
-            SettingsSheet(vm, panoramaPicker)
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showSettings = false }) {
+            androidx.compose.material3.Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 4.dp,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 560.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp),
+                ) {
+                    SettingsSheet(vm, panoramaPicker)
+                }
+            }
         }
     }
 
