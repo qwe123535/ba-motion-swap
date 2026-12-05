@@ -17,6 +17,9 @@ import java.util.concurrent.TimeUnit
  */
 class ModelRepository(private val context: Context) {
 
+    /** Shared HTTP client, also used for importing models from links. */
+    val httpClient: OkHttpClient get() = client
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)

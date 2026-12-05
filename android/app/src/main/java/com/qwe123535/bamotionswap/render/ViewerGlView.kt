@@ -30,9 +30,14 @@ class ViewerGlView @JvmOverloads constructor(
         }
     })
 
+    private var activePointerId = -1
     private var lastX = 0f
     private var lastY = 0f
-    private var pointerCount = 0
+    private var downTime = 0L
+    private var downX = 0f
+    private var downY = 0f
+    private var panning = false
+    private var lastTapTime = 0L
 
     init {
         setEGLContextClientVersion(3)
@@ -75,28 +80,62 @@ class ViewerGlView @JvmOverloads constructor(
         scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                activePointerId = event.getPointerId(0)
                 lastX = event.x
                 lastY = event.y
-                pointerCount = 1
+                downX = event.x
+                downY = event.y
+                downTime = event.eventTime
+                panning = false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                pointerCount = event.pointerCount
+                panning = event.pointerCount >= 2
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!scaleDetector.isInProgress) {
-                    val dx = event.x - lastX
-                    val dy = event.y - lastY
-                    if (event.pointerCount >= 2) {
-                        state.camera.pan(dx, dy, height.toFloat())
-                    } else {
-                        state.camera.orbit(dx, dy)
-                    }
-                    lastX = event.x
-                    lastY = event.y
+                if (scaleDetector.isInProgress) return true
+                val index = event.findPointerIndex(activePointerId)
+                if (index < 0) return true
+                val x = event.getX(index)
+                val y = event.getY(index)
+                val dx = x - lastX
+                val dy = y - lastY
+                if (panning || event.pointerCount >= 2) {
+                    state.camera.pan(dx, dy, height.toFloat())
+                } else {
+                    state.camera.orbit(dx, dy)
                 }
+                lastX = x
+                lastY = y
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                // keep the camera anchored to a finger that is still down, so lifting one
+                // finger of a pinch does not make the model jump
+                val liftedIndex = event.actionIndex
+                val liftedId = event.getPointerId(liftedIndex)
+                if (liftedId == activePointerId) {
+                    val nextIndex = if (liftedIndex == 0) 1 else 0
+                    if (nextIndex < event.pointerCount) {
+                        activePointerId = event.getPointerId(nextIndex)
+                        lastX = event.getX(nextIndex)
+                        lastY = event.getY(nextIndex)
+                    }
+                }
+                panning = event.pointerCount - 1 >= 2
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                pointerCount = 0
+                val dt = event.eventTime - downTime
+                val moved = kotlin.math.hypot((event.x - downX).toDouble(), (event.y - downY).toDouble())
+                if (event.actionMasked == MotionEvent.ACTION_UP && dt < 250 && moved < 24.0) {
+                    // double tap resets the framing
+                    if (System.currentTimeMillis() - lastTapTime < 320) {
+                        state.camera.frame(state.model?.bounds ?: return true)
+                        lastTapTime = 0
+                    } else {
+                        lastTapTime = System.currentTimeMillis()
+                    }
+                }
+                activePointerId = -1
+                panning = false
                 state.camera.endTouch()
             }
         }

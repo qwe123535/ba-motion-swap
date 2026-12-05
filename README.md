@@ -7,7 +7,7 @@ Blue Archive 学生模型浏览与动作互换工具，**原生 Android 应用**
 网页版源码仍保留在仓库根目录（`index.html` / `app.js` 等），本应用的工程在 [`android/`](android/)。
 
 - **下载**：前往 [Releases](https://github.com/qwe123535/ba-motion-swap/releases) 下载 `app-release.apk`
-- **当前版本**：1.5（versionCode 6）
+- **当前版本**：1.6（versionCode 7）
 - **系统要求**：Android 8.0（API 26）及以上，需要 OpenGL ES 3.0
 
 ## 功能
@@ -22,6 +22,7 @@ Blue Archive 学生模型浏览与动作互换工具，**原生 Android 应用**
 | 360° 背景 | 从相册导入等距柱状全景图作为场景背景 |
 | 主题 | 深色 / 浅色 / 跟随系统 |
 | 导出 | PNG 静帧、GIF、APNG、WebM（VP9），支持透明背景与自定义尺寸 |
+| 自定义导入 | 本地多选导入 .glb 模型 / 动作，或从 https 直链导入 |
 | 互动场景 | 家具互动 249 个、胜利动作 19 组，多角色同台按时间轴播放 |
 | 分享链接 | 复制 `bamotionswap://view?model=...&motion=...&anim=...` 深链 |
 | 本地缓存 | 模型下载一次后缓存在本机，离线可复用 |

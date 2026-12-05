@@ -79,6 +79,13 @@ fun ViewerScreen(vm: ViewerViewModel) {
     val panoramaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.importPanorama(uri)
     }
+    var importAsMotion by remember { mutableStateOf(false) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.importUris(uris, importAsMotion)
+    }
+    var showUrlDialog by remember { mutableStateOf(false) }
+    var urlText by remember { mutableStateOf("") }
+    var urlAsMotion by remember { mutableStateOf(false) }
 
     LaunchedEffect(vm.stageTitle) {
         if (vm.stageTitle != null) {
@@ -369,6 +376,55 @@ fun ViewerScreen(vm: ViewerViewModel) {
                         label = { Text("互动") },
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    androidx.compose.material3.AssistChip(
+                        onClick = {
+                            importAsMotion = false
+                            filePicker.launch(arrayOf("*/*"))
+                        },
+                        label = { Text("导入模型", fontSize = 11.sp) },
+                    )
+                    androidx.compose.material3.AssistChip(
+                        onClick = {
+                            importAsMotion = true
+                            filePicker.launch(arrayOf("*/*"))
+                        },
+                        label = { Text("导入动作", fontSize = 11.sp) },
+                    )
+                    androidx.compose.material3.AssistChip(
+                        onClick = {
+                            urlText = ""
+                            showUrlDialog = true
+                        },
+                        label = { Text("从链接导入", fontSize = 11.sp) },
+                    )
+                }
+                if (vm.localModels.isNotEmpty() || vm.localMotions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        vm.localModels.takeLast(3).forEach { asset ->
+                            androidx.compose.material3.AssistChip(
+                                onClick = { vm.selectLocalModel(asset); showList = false },
+                                label = { Text("模型 " + asset.name.take(12), fontSize = 10.sp) },
+                            )
+                        }
+                        vm.localMotions.takeLast(3).forEach { asset ->
+                            androidx.compose.material3.AssistChip(
+                                onClick = { vm.selectLocalMotion(asset); showList = false },
+                                label = { Text("动作 " + asset.name.take(12), fontSize = 10.sp) },
+                            )
+                        }
+                    }
+                }
                 if (vm.tab == 2) {
                     InteractionListPane(
                         vm = vm,
@@ -440,6 +496,38 @@ fun ViewerScreen(vm: ViewerViewModel) {
                 }
             }
         }
+    }
+
+    if (showUrlDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showUrlDialog = false },
+            title = { Text("从链接导入") },
+            text = {
+                Column {
+                    Text("粘贴 .glb 的直链地址（https://…）", fontSize = 12.sp)
+                    androidx.compose.material3.OutlinedTextField(
+                        value = urlText,
+                        onValueChange = { urlText = it },
+                        singleLine = true,
+                        label = { Text("链接") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("作为动作导入", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = urlAsMotion, onCheckedChange = { urlAsMotion = it })
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.importUrl(urlText, urlAsMotion)
+                    showUrlDialog = false
+                }) { Text("导入") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUrlDialog = false }) { Text("取消") }
+            },
+        )
     }
 
     if (showExport) {

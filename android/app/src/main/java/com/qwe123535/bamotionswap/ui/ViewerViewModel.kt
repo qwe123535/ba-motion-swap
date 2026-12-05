@@ -28,6 +28,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** A model or animation the user imported from storage or a link. */
+class LocalAsset(val name: String, val model: LoadedModel, val isMotion: Boolean)
+
 class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     val repo = ModelRepository(app)
@@ -84,6 +87,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private var furnitureNamesMap: Map<String, String> = emptyMap()
+
+    val localModels = androidx.compose.runtime.mutableStateListOf<LocalAsset>()
+    val localMotions = androidx.compose.runtime.mutableStateListOf<LocalAsset>()
 
     var cafeData by mutableStateOf<CafeData?>(null)
         private set
@@ -287,6 +293,118 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearError() { error = null }
+
+    /** Imports one or more .glb files chosen by the user. Animations may contain no meshes. */
+    fun importUris(uris: List<android.net.Uri>, asMotion: Boolean) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            loading = true
+            error = null
+            try {
+                val imported = ArrayList<LocalAsset>()
+                uris.forEachIndexed { index, uri ->
+                    loadingText = "导入 ${index + 1}/${uris.size}"
+                    progress = index.toFloat() / uris.size
+                    val name = queryDisplayName(uri) ?: "本地文件 ${index + 1}"
+                    val bytes = withContext(Dispatchers.IO) {
+                        getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    } ?: throw IllegalStateException("无法读取文件")
+                    val model = withContext(Dispatchers.Default) { ModelLoader.load(name, GltfDoc.parseGlb(bytes)) }
+                    imported.add(LocalAsset(name, model, asMotion))
+                    Diagnostics.log("import", "file ${name} meshes=${model.meshes.size} clips=${model.clips.size}")
+                }
+                finishImport(imported, asMotion)
+            } catch (t: Throwable) {
+                Diagnostics.log("import-fail", Diagnostics.stackTrace(t))
+                error = "导入失败：" + (t.message ?: t.toString())
+            } finally {
+                loading = false
+                loadingText = null
+            }
+        }
+    }
+
+    /** Imports a model or animation from an http(s) link. */
+    fun importUrl(url: String, asMotion: Boolean) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            loading = true
+            error = null
+            loadingText = "下载链接"
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    val request = okhttp3.Request.Builder().url(trimmed).header("User-Agent", "BAMotionSwap").build()
+                    repo.httpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) throw IllegalStateException("HTTP " + response.code)
+                        response.body?.bytes() ?: throw IllegalStateException("空响应")
+                    }
+                }
+                val name = trimmed.substringAfterLast('/').substringBefore('?').ifEmpty { "链接模型" }
+                val model = withContext(Dispatchers.Default) { ModelLoader.load(name, GltfDoc.parseGlb(bytes)) }
+                finishImport(listOf(LocalAsset(name, model, asMotion)), asMotion)
+                Diagnostics.log("import", "url ${trimmed} meshes=${model.meshes.size} clips=${model.clips.size}")
+            } catch (t: Throwable) {
+                Diagnostics.log("import-fail", Diagnostics.stackTrace(t))
+                error = "导入失败：" + (t.message ?: t.toString())
+            } finally {
+                loading = false
+                loadingText = null
+            }
+        }
+    }
+
+    private fun finishImport(imported: List<LocalAsset>, asMotion: Boolean) {
+        if (imported.isEmpty()) return
+        if (asMotion) {
+            localMotions.addAll(imported)
+            selectLocalMotion(imported.first())
+        } else {
+            localModels.addAll(imported)
+            selectLocalModel(imported.first())
+        }
+    }
+
+    fun selectLocalModel(asset: LocalAsset) {
+        currentModel = asset.model
+        stageMode = false
+        if (motionModel != null && motionSwap) clips = motionModel!!.clips else clips = asset.model.clips
+        clipIndex = 0
+        val view = glView ?: return
+        view.submitStage(null)
+        view.state.model = asset.model
+        if (!keepCamera) view.state.frameRequested = true
+        view.state.player.setClip(asset.model.clips.firstOrNull())
+        view.state.player.playing = playing
+        view.submitModel(asset.model)
+        Diagnostics.log("import", "selected model ${asset.name} clips=${asset.model.clips.size}")
+    }
+
+    fun selectLocalMotion(asset: LocalAsset) {
+        motionModel = asset.model
+        motionSwap = true
+        clips = asset.model.clips
+        clipIndex = 0
+        val view = glView ?: return
+        view.state.motionModel = asset.model
+        view.state.motionSwap = true
+        view.state.motionPlayer.setClip(asset.model.clips.firstOrNull())
+        view.state.motionPlayer.playing = playing
+        Diagnostics.log("import", "selected motion ${asset.name} clips=${asset.model.clips.size}")
+    }
+
+    fun removeLocal(asset: LocalAsset) {
+        if (asset.isMotion) localMotions.remove(asset) else localModels.remove(asset)
+    }
+
+    private fun queryDisplayName(uri: android.net.Uri): String? = runCatching {
+        getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            } else null
+        }
+    }.getOrNull()
 
     private suspend fun loadModelFromPath(path: String, label: String): LoadedModel = withContext(Dispatchers.Default) {
         val file = repo.downloadPath(path) { p -> progress = p }
