@@ -23,8 +23,7 @@ vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 toSrgb(vec3 c) { return pow(c, vec3(1.0 / 2.2)); }
 """
 
-    val CHARACTER_VERTEX = """
-#version 300 es
+    val CHARACTER_VERTEX = """#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
@@ -66,8 +65,7 @@ void main() {
 }
 """
 
-    val CHARACTER_FRAGMENT = """
-#version 300 es
+    val CHARACTER_FRAGMENT = """#version 300 es
 precision highp float;
 
 in vec3 vNormal;
@@ -126,8 +124,7 @@ void main() {
 }
 """
 
-    val SHADOW_VERTEX = """
-#version 300 es
+    val SHADOW_VERTEX = """#version 300 es
 precision highp float;
 layout(location = 0) in vec2 aPos;
 uniform mat4 uViewProj;
@@ -141,8 +138,7 @@ void main() {
 }
 """
 
-    val SHADOW_FRAGMENT = """
-#version 300 es
+    val SHADOW_FRAGMENT = """#version 300 es
 precision highp float;
 in vec2 vUv;
 uniform float uStrength;
