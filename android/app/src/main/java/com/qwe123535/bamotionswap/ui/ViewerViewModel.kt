@@ -1,0 +1,274 @@
+package com.qwe123535.bamotionswap.ui
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.qwe123535.bamotionswap.data.Manifest
+import com.qwe123535.bamotionswap.data.ModelEntry
+import com.qwe123535.bamotionswap.data.ModelRepository
+import com.qwe123535.bamotionswap.data.Prefs
+import com.qwe123535.bamotionswap.engine.Clip
+import com.qwe123535.bamotionswap.engine.LoadedModel
+import com.qwe123535.bamotionswap.engine.ModelLoader
+import com.qwe123535.bamotionswap.gltf.GltfDoc
+import com.qwe123535.bamotionswap.render.ViewerGlView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class ViewerViewModel(app: Application) : AndroidViewModel(app) {
+
+    val repo = ModelRepository(app)
+    val prefs = Prefs(app)
+
+    var glView: ViewerGlView? = null
+
+    var manifest by mutableStateOf<Manifest?>(null)
+        private set
+
+    var query by mutableStateOf("")
+    var tab by mutableStateOf(0)               // 0 = 模型, 1 = 动作来源
+    var onlyDownloaded by mutableStateOf(false)
+    var onlyStudents by mutableStateOf(false)
+    var onlyNpc by mutableStateOf(false)
+
+    var current by mutableStateOf<ModelEntry?>(null)
+        private set
+    var motion by mutableStateOf<ModelEntry?>(null)
+        private set
+
+    var currentModel by mutableStateOf<LoadedModel?>(null)
+        private set
+    var motionModel by mutableStateOf<LoadedModel?>(null)
+        private set
+
+    var loading by mutableStateOf(false)
+        private set
+    var loadingText by mutableStateOf<String?>(null)
+        private set
+    var progress by mutableStateOf(0f)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    var clips by mutableStateOf<List<Clip>>(emptyList())
+        private set
+    var clipIndex by mutableStateOf(0)
+    var playing by mutableStateOf(true)
+    var speed by mutableStateOf(prefs.speed)
+    var loop by mutableStateOf(prefs.loop)
+
+    var shaderToon by mutableStateOf(prefs.toonShading)
+    var outlines by mutableStateOf(prefs.outlines)
+    var groundShadow by mutableStateOf(prefs.groundShadow)
+    var haloMode by mutableStateOf(prefs.haloMode)
+    var headgearMode by mutableStateOf(prefs.headgearMode)
+    var propsMode by mutableStateOf(prefs.propsMode)
+    var mouthEnabled by mutableStateOf(prefs.mouthEnabled)
+    var keepCamera by mutableStateOf(prefs.keepCamera)
+    var background by mutableStateOf(prefs.background)
+    var motionSwap by mutableStateOf(false)
+
+    var cachedBytes by mutableStateOf(0L)
+        private set
+
+    val currentClip: Clip? get() = clips.getOrNull(clipIndex)
+
+    init {
+        viewModelScope.launch {
+            val m = withContext(Dispatchers.IO) { repo.manifest }
+            manifest = m
+            cachedBytes = withContext(Dispatchers.IO) { repo.cachedSize() }
+            val lastName = prefs.lastModel
+            val entry = lastName?.let { m.byName[it] } ?: m.models.firstOrNull()
+            if (entry != null) selectModel(entry)
+        }
+    }
+
+    fun refreshCacheSize() {
+        viewModelScope.launch {
+            cachedBytes = withContext(Dispatchers.IO) { repo.cachedSize() }
+        }
+    }
+
+    fun filteredModels(): List<ModelEntry> {
+        val m = manifest ?: return emptyList()
+        val q = query.trim().lowercase()
+        return m.models.filter { e ->
+            if (q.isNotEmpty() && !e.name.lowercase().contains(q) && !e.base.lowercase().contains(q)) return@filter false
+            if (onlyDownloaded && !repo.isCached(e)) return@filter false
+            if (onlyStudents && e.isNpc) return@filter false
+            if (onlyNpc && !e.isNpc) return@filter false
+            true
+        }
+    }
+
+    fun selectModel(entry: ModelEntry) {
+        if (current?.name == entry.name && currentModel != null) return
+        current = entry
+        prefs.lastModel = entry.name
+        load(entry, isMotion = false)
+    }
+
+    fun selectMotion(entry: ModelEntry) {
+        motion = entry
+        prefs.lastMotion = entry.name
+        motionSwap = true
+        load(entry, isMotion = true)
+    }
+
+    fun clearMotion() {
+        motion = null
+        motionModel = null
+        motionSwap = false
+        glView?.state?.motionSwap = false
+        glView?.state?.motionModel = null
+    }
+
+    private fun load(entry: ModelEntry, isMotion: Boolean) {
+        viewModelScope.launch {
+            loading = true
+            error = null
+            progress = 0f
+            loadingText = if (isMotion) "加载动作模型 ${entry.name}" else "加载 ${entry.name}"
+            try {
+                val file = repo.download(entry) { p -> progress = p }
+                loadingText = "解析 ${entry.name}"
+                val model = withContext(Dispatchers.Default) {
+                    val bytes = file.readBytes()
+                    val doc = GltfDoc.parseGlb(bytes)
+                    ModelLoader.load(entry.name, doc)
+                }
+                if (isMotion) {
+                    motionModel = model
+                    val view = glView
+                    if (view != null) {
+                        view.state.motionModel = model
+                        view.state.motionSwap = true
+                        view.state.motionPlayer.setClip(model.clips.firstOrNull())
+                        view.state.motionPlayer.playing = true
+                    }
+                } else {
+                    currentModel = model
+                    clips = model.clips
+                    clipIndex = 0
+                    val view = glView
+                    if (view != null) {
+                        val st = view.state
+                        st.model = model
+                        if (!keepCamera) st.frameRequested = true
+                        st.player.setClip(model.clips.firstOrNull())
+                        st.player.playing = playing
+                        st.player.speed = speed
+                        st.player.loop = loop
+                        view.submitModel(model)
+                    }
+                }
+                refreshCacheSize()
+            } catch (t: Throwable) {
+                error = t.message ?: t.toString()
+            } finally {
+                loading = false
+                loadingText = null
+            }
+        }
+    }
+
+    fun selectClip(index: Int) {
+        if (index !in clips.indices) return
+        clipIndex = index
+        glView?.state?.player?.setClip(clips[index])
+        glView?.state?.player?.playing = playing
+    }
+
+    fun togglePlay() {
+        playing = !playing
+        glView?.state?.player?.playing = playing
+    }
+
+    fun seekTo(fraction: Float) {
+        val view = glView ?: return
+        val duration = view.state.player.duration
+        view.state.player.time = (fraction * duration).coerceIn(0f, duration)
+    }
+
+    fun applySettings() {
+        val st = glView?.state ?: return
+        st.toonShading = shaderToon
+        st.outlines = outlines
+        st.groundShadow = groundShadow
+        st.haloMode = haloMode
+        st.headgearMode = headgearMode
+        st.propsMode = propsMode
+        st.mouthEnabled = mouthEnabled
+        st.backgroundColor = colorToRgb(background)
+        st.player.speed = speed
+        st.player.loop = loop
+        st.player.playing = playing
+        st.motionSwap = motionSwap && motionModel != null
+        st.motionModel = motionModel
+        prefs.toonShading = shaderToon
+        prefs.outlines = outlines
+        prefs.groundShadow = groundShadow
+        prefs.haloMode = haloMode
+        prefs.headgearMode = headgearMode
+        prefs.propsMode = propsMode
+        prefs.mouthEnabled = mouthEnabled
+        prefs.keepCamera = keepCamera
+        prefs.background = background
+        prefs.speed = speed
+        prefs.loop = loop
+    }
+
+    fun clearError() { error = null }
+
+    fun resetCamera() {
+        val model = currentModel ?: return
+        glView?.state?.camera?.frame(model.bounds)
+    }
+
+    fun deleteDownload(entry: ModelEntry) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.deleteCache(entry) }
+            refreshCacheSize()
+        }
+    }
+
+    fun clearAllDownloads() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.clearCache() }
+            refreshCacheSize()
+        }
+    }
+
+    fun randomModel() {
+        val list = filteredModels()
+        if (list.isEmpty()) return
+        selectModel(list.random())
+    }
+
+    fun swapModelAndMotion() {
+        val c = current
+        val m = motion
+        if (c == null || m == null) return
+        selectModel(m)
+        selectMotion(c)
+    }
+
+    fun exportPathFor(name: String): File {
+        val dir = File(getApplication<Application>().getExternalFilesDir(null) ?: getApplication<Application>().filesDir, "exports")
+        dir.mkdirs()
+        return File(dir, name)
+    }
+
+    private fun colorToRgb(color: Int): FloatArray {
+        val r = ((color shr 16) and 0xFF) / 255f
+        val g = ((color shr 8) and 0xFF) / 255f
+        val b = (color and 0xFF) / 255f
+        return floatArrayOf(r, g, b)
+    }
+}
