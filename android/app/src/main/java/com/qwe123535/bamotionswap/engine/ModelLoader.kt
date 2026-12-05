@@ -36,7 +36,8 @@ object ModelLoader {
         val scene = Scene()
         val nodes = ArrayList<Node>()
         for ((i, def) in doc.nodes.withIndex()) {
-            val node = Node(i, def.name.ifEmpty { "node$i" })
+            // +1: index 0 is the synthetic root, so Node.index always equals its position in scene.nodes
+            val node = Node(i + 1, def.name.ifEmpty { "node$i" })
             nodes.add(node)
         }
 
@@ -64,7 +65,7 @@ object ModelLoader {
         if (roots.isEmpty()) for (n in nodes) if (n.parent == null) roots.add(n)
 
         // A synthetic root keeps the whole model under one transform for framing.
-        val syntheticRoot = Node(nodes.size, "__root__")
+        val syntheticRoot = Node(0, "__root__")
         for (r in roots) {
             r.parent = syntheticRoot
             syntheticRoot.children.add(r)

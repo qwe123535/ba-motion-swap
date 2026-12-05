@@ -17,8 +17,8 @@
 
 - **[qwe123535](https://github.com/qwe123535)** — 原生 Android 移植：工程搭建、GLB 解析、GLES3 骨骼蒙皮渲染、
   动作互换、中文界面、导出编码器、GitHub Actions 云端构建与发布。
-- **[DeepSeek](https://www.deepseek.com)** — AI 协作开发：架构设计、原生渲染管线与 Kotlin 实现、
-  构建流水线与问题排查。
+- **[deepseek-ai](https://github.com/deepseek-ai)**（DeepSeek 官方 GitHub 账号）— AI 协作开发：架构设计、
+  原生渲染管线与 Kotlin 实现、构建流水线与问题排查。
 
 ## 素材版权
 
