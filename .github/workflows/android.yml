@@ -50,6 +50,17 @@ jobs:
           path: out/*.apk
           if-no-files-found: error
 
+      - name: Publish rolling build
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: 最新构建（自动）
+          prerelease: true
+          make_latest: true
+          files: out/*.apk
+          fail_on_unmatched_files: true
+
       - name: Attach to release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
