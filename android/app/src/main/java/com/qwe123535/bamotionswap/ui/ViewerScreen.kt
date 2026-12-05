@@ -333,7 +333,7 @@ private fun SettingsSheet(vm: ViewerViewModel) {
         Text("主题", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统").forEach { (value, label) ->
-                TextButton(onClick = { vm.setTheme(value) }) {
+                TextButton(onClick = { vm.changeTheme(value) }) {
                     Text(
                         label,
                         fontSize = 12.sp,

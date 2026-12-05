@@ -234,7 +234,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearError() { error = null }
 
-    fun setTheme(value: String) {
+    fun changeTheme(value: String) {
         theme = value
         prefs.theme = value
     }
