@@ -100,6 +100,7 @@ class GltfDoc(
     val sceneRoots: IntArray,
     val bin: ByteArray,
     val externalBuffers: Map<Int, ByteArray>,
+    val externalImages: Map<String, ByteArray> = emptyMap(),
 ) {
     private fun bufferBytes(index: Int): ByteArray =
         if (index == 0) bin else externalBuffers[index] ?: ByteArray(0)
@@ -116,7 +117,18 @@ class GltfDoc(
         if (imageIndex < 0 || imageIndex >= images.size) return null
         val img = images[imageIndex]
         if (img.bufferView >= 0) return viewBytes(img.bufferView)
-        return null
+        val uri = img.uri ?: return null
+        if (uri.startsWith("data:")) {
+            val comma = uri.indexOf(',')
+            if (comma < 0) return null
+            return try {
+                android.util.Base64.decode(uri.substring(comma + 1), android.util.Base64.DEFAULT)
+            } catch (t: Throwable) {
+                null
+            }
+        }
+        val name = uri.replace('\\', '/').substringAfterLast('/')
+        return externalImages[name] ?: externalImages[uri]
     }
 
     /** Reads an accessor into floats, de-normalising integer types when [GltfAccessor.normalized]. */
@@ -219,7 +231,12 @@ class GltfDoc(
         }
 
         /** Parses a .gltf JSON document with its binary buffers already loaded. */
-        fun parseJson(text: String, bin: ByteArray, externalBuffers: Map<Int, ByteArray>): GltfDoc {
+        fun parseJson(
+            text: String,
+            bin: ByteArray,
+            externalBuffers: Map<Int, ByteArray>,
+            externalImages: Map<String, ByteArray> = emptyMap(),
+        ): GltfDoc {
             @Suppress("UNCHECKED_CAST")
             val root = Json.parse(text) as? Map<String, Any?>
                 ?: throw IllegalArgumentException("glTF JSON root is not an object")
@@ -399,6 +416,7 @@ class GltfDoc(
                 sceneRoots = sceneRoots,
                 bin = bin,
                 externalBuffers = externalBuffers,
+                externalImages = externalImages,
             )
         }
     }

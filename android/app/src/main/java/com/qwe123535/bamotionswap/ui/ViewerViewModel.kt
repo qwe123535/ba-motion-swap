@@ -18,6 +18,7 @@ import com.qwe123535.bamotionswap.engine.Clip
 import com.qwe123535.bamotionswap.engine.LoadedModel
 import com.qwe123535.bamotionswap.engine.ModelLoader
 import com.qwe123535.bamotionswap.gltf.GltfDoc
+import com.qwe123535.bamotionswap.importer.ModelImporter
 import com.qwe123535.bamotionswap.interaction.CafeData
 import com.qwe123535.bamotionswap.interaction.Interaction
 import com.qwe123535.bamotionswap.interaction.Stage
@@ -383,7 +384,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         val name = entry.displayName.ifEmpty { "链接资源" }
                         val model = withContext(Dispatchers.Default) {
-                            ModelLoader.load(name, GltfDoc.parseGlb(bytes))
+                            ModelImporter.import(name, bytes)
                         }
                         entry.importedName = name
                         entry.state = "已完成"
@@ -423,17 +424,37 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             loading = true
             error = null
             try {
-                val imported = ArrayList<LocalAsset>()
+                val files = LinkedHashMap<String, ByteArray>()
                 uris.forEachIndexed { index, uri ->
-                    loadingText = "导入 ${index + 1}/${uris.size}"
+                    loadingText = "读取 ${index + 1}/${uris.size}"
                     progress = index.toFloat() / uris.size
                     val name = queryDisplayName(uri) ?: "本地文件 ${index + 1}"
                     val bytes = withContext(Dispatchers.IO) {
                         getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     } ?: throw IllegalStateException("无法读取文件")
-                    val model = withContext(Dispatchers.Default) { ModelLoader.load(name, GltfDoc.parseGlb(bytes)) }
-                    imported.add(LocalAsset(name, model, asMotion))
-                    Diagnostics.log("import", "file ${name} meshes=${model.meshes.size} clips=${model.clips.size}")
+                    files[name] = bytes
+                }
+                val modelNames = files.keys.filter { ModelImporter.isModelFile(it) }
+                if (modelNames.isEmpty()) {
+                    throw IllegalStateException("没有识别到模型文件（支持 glb / gltf / obj / stl / ply）")
+                }
+                if (asMotion) {
+                    val animated = modelNames.filter {
+                        val ext = ModelImporter.extensionOf(it)
+                        ext == "glb" || ext == "gltf"
+                    }
+                    if (animated.isEmpty()) throw IllegalStateException("这种格式不含动画，无法作为动作导入")
+                }
+                val imported = ArrayList<LocalAsset>()
+                modelNames.forEachIndexed { index, fileName ->
+                    loadingText = "解析 ${index + 1}/${modelNames.size} ${fileName}"
+                    progress = index.toFloat() / modelNames.size
+                    val bytes = files[fileName] ?: return@forEachIndexed
+                    val model = withContext(Dispatchers.Default) {
+                        ModelImporter.import(fileName, bytes, files)
+                    }
+                    imported.add(LocalAsset(fileName, model, asMotion))
+                    Diagnostics.log("import", "file ${fileName} meshes=${model.meshes.size} clips=${model.clips.size}")
                 }
                 finishImport(imported, asMotion)
             } catch (t: Throwable) {
@@ -463,7 +484,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val name = trimmed.substringAfterLast('/').substringBefore('?').ifEmpty { "链接模型" }
-                val model = withContext(Dispatchers.Default) { ModelLoader.load(name, GltfDoc.parseGlb(bytes)) }
+                val model = withContext(Dispatchers.Default) { ModelImporter.import(name, bytes) }
                 finishImport(listOf(LocalAsset(name, model, asMotion)), asMotion)
                 Diagnostics.log("import", "url ${trimmed} meshes=${model.meshes.size} clips=${model.clips.size}")
             } catch (t: Throwable) {
