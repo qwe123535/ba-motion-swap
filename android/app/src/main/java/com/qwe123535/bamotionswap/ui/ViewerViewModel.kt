@@ -109,6 +109,17 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var victoryGroups by mutableStateOf<List<VictoryGroup>>(emptyList())
         private set
+    var replacingSlot by mutableStateOf<Int?>(null)
+
+    private var activeInteraction: Interaction? = null
+    private var activeFurniture: LoadedModel? = null
+    private var activeSlots: List<StudentSlot> = emptyList()
+    private var activeMotions: List<LoadedModel> = emptyList()
+    private var activeModels: MutableList<LoadedModel> = mutableListOf()
+
+    val stageSlotLabels: List<String>
+        get() = activeSlots.map { it.studentCode }
+
     var stageMode by mutableStateOf(false)
         private set
     var stageTitle by mutableStateOf<String?>(null)
@@ -638,6 +649,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     participants.add(com.qwe123535.bamotionswap.interaction.Participant(slot, model, motion))
                 }
                 val stage = Stage.fromInteraction(interaction, furniture, participants)
+                activeInteraction = interaction
+                activeFurniture = furniture
+                activeSlots = interaction.studentSlots
+                activeMotions = participants.map { it.motion }
+                activeModels = participants.map { it.model }.toMutableList()
                 glView?.submitStage(stage)
                 stageMode = true
                 stageTitle = interaction.displayName(furnitureNames())
@@ -689,7 +705,44 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Swaps one participant of the running interaction for another model. */
+    fun replaceParticipant(slotIndex: Int, entry: ModelEntry) {
+        val interaction = activeInteraction ?: return
+        if (slotIndex !in activeSlots.indices) return
+        viewModelScope.launch {
+            loading = true
+            error = null
+            loadingText = "替换参与者：" + entry.name
+            try {
+                val model = withContext(Dispatchers.Default) {
+                    val file = repo.download(entry) { p -> progress = p }
+                    ModelLoader.load(entry.name, GltfDoc.parseGlb(file.readBytes()))
+                }
+                activeModels[slotIndex] = model
+                val participants = activeSlots.indices.map { i ->
+                    com.qwe123535.bamotionswap.interaction.Participant(activeSlots[i], activeModels[i], activeMotions[i])
+                }
+                val stage = Stage.fromInteraction(interaction, activeFurniture, participants)
+                glView?.submitStage(stage)
+                stageMode = true
+                Diagnostics.log("stage", "replaced slot " + slotIndex + " with " + entry.name)
+            } catch (t: Throwable) {
+                Diagnostics.log("stage-fail", Diagnostics.stackTrace(t))
+                error = "替换失败：" + (t.message ?: t.toString())
+            } finally {
+                loading = false
+                loadingText = null
+            }
+        }
+    }
+
     fun exitStage() {
+        activeInteraction = null
+        activeFurniture = null
+        activeSlots = emptyList()
+        activeMotions = emptyList()
+        activeModels = mutableListOf()
+        replacingSlot = null
         stageMode = false
         stageTitle = null
         glView?.submitStage(null)

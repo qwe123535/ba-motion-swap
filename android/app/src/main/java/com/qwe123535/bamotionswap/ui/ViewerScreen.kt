@@ -73,6 +73,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
     var showClips by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
+    var showSlots by remember { mutableStateOf(false) }
     var timeFraction by remember { mutableStateOf(0f) }
     var isPlaying by remember { mutableStateOf(vm.playing) }
     var currentTime by remember { mutableStateOf(0f) }
@@ -244,6 +245,38 @@ fun ViewerScreen(vm: ViewerViewModel) {
         }
 
         if (vm.stageMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 130.dp, end = 12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
+                    .clickable { showSlots = true }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text("替换参与者", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            if (showSlots) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showSlots = false },
+                    title = { Text("选择要替换的参与者") },
+                    text = {
+                        Column {
+                            vm.stageSlotLabels.forEachIndexed { index, label ->
+                                TextButton(onClick = {
+                                    vm.replacingSlot = index
+                                    vm.tab = 0
+                                    showSlots = false
+                                    showList = true
+                                }) { Text(label, fontSize = 13.sp) }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showSlots = false }) { Text("关闭") }
+                    },
+                )
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -436,7 +469,15 @@ fun ViewerScreen(vm: ViewerViewModel) {
                     )
                 } else {
                     ModelListPane(vm = vm) { entry ->
-                        if (vm.tab == 0) vm.selectModel(entry) else vm.selectMotion(entry)
+                        val slot = vm.replacingSlot
+                        if (slot != null) {
+                            vm.replaceParticipant(slot, entry)
+                            vm.replacingSlot = null
+                        } else if (vm.tab == 0) {
+                            vm.selectModel(entry)
+                        } else {
+                            vm.selectMotion(entry)
+                        }
                         showList = false
                     }
                 }
