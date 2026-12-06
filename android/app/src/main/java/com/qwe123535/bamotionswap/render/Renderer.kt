@@ -403,7 +403,14 @@ class SceneRenderer {
     }
 
     fun draw(state: ViewerState, width: Int, height: Int) {
-        uploadPending(state)
+        try {
+            uploadPending(state)
+        } catch (t: Throwable) {
+            lastError = "加载模型失败: " + (t.message ?: t.toString())
+            com.qwe123535.bamotionswap.Diagnostics.log("gl-upload-fail", com.qwe123535.bamotionswap.Diagnostics.stackTrace(t))
+            actors = emptyList()
+            stage = null
+        }
 
         val bgc = clearOverride ?: state.backgroundColor
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -412,6 +419,15 @@ class SceneRenderer {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
         val dt = 1f / 60f
+        try {
+            poseAndDraw(state, width, height, dt)
+        } catch (t: Throwable) {
+            lastError = "渲染失败: " + (t.message ?: t.toString())
+            com.qwe123535.bamotionswap.Diagnostics.log("gl-draw-fail", com.qwe123535.bamotionswap.Diagnostics.stackTrace(t))
+        }
+    }
+
+    private fun poseAndDraw(state: ViewerState, width: Int, height: Int, dt: Float) {
         val currentStage = stage
         if (currentStage != null && currentStage.duration > 0f) {
             if (state.player.playing) stageTime = currentStage.advance(dt, state.player.speed)

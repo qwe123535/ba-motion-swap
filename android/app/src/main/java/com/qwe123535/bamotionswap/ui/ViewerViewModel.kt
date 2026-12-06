@@ -119,6 +119,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     val currentClip: Clip? get() = clips.getOrNull(clipIndex)
 
+    /** Set while a start-up auto-load is in flight; if the app dies, the next start skips it. */
+    private val bootGuard = app.getSharedPreferences("ba-boot", android.content.Context.MODE_PRIVATE)
+
     init {
         linkGroups.addAll(linkStore.load())
         viewModelScope.launch {
@@ -146,7 +149,13 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             }
             manifest = m
             cachedBytes = withContext(Dispatchers.IO) { repo.cachedSize() }
-            val lastName = prefs.lastModel
+            val crashedLastTime = bootGuard.getBoolean("loading", false)
+            if (crashedLastTime) {
+                Diagnostics.log("boot", "previous start crashed while loading; skipping auto-load")
+                prefs.lastModel = null
+            }
+            bootGuard.edit().putBoolean("loading", false).apply()
+            val lastName = if (crashedLastTime) null else prefs.lastModel
             val entry = lastName?.let { m.byName[it] } ?: m.models.firstOrNull()
             if (entry != null) selectModel(entry)
         }
@@ -199,6 +208,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun load(entry: ModelEntry, isMotion: Boolean) {
         viewModelScope.launch {
+            bootGuard.edit().putBoolean("loading", true).apply()
             loading = true
             error = null
             progress = 0f
@@ -249,10 +259,19 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 withContext(Dispatchers.IO) { repo.enforceCacheLimit() }
+                bootGuard.edit().putBoolean("loading", false).apply()
                 refreshCacheSize()
             } catch (t: Throwable) {
                 Diagnostics.log("load-fail", Diagnostics.stackTrace(t))
-                error = t.message ?: t.toString()
+                bootGuard.edit().putBoolean("loading", false).apply()
+                // A model that fails to parse is either corrupt on disk or unsupported:
+                // drop the cached file so the next attempt downloads it again, and stop
+                // auto-loading it at start-up.
+                if (!isMotion) {
+                    runCatching { repo.deleteCache(entry) }
+                    if (prefs.lastModel == entry.name) prefs.lastModel = null
+                }
+                error = "这个模型加载失败（已清掉缓存，可重试）：" + (t.message ?: t.toString())
             } finally {
                 loading = false
                 loadingText = null
