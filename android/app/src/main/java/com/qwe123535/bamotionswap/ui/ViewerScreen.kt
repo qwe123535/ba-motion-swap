@@ -39,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -85,21 +86,8 @@ fun ViewerScreen(vm: ViewerViewModel) {
     }
     var showUrlDialog by remember { mutableStateOf(false) }
     var urlText by remember { mutableStateOf("") }
+    var groupName by remember { mutableStateOf("") }
     var urlAsMotion by remember { mutableStateOf(false) }
-
-    LaunchedEffect(vm.stageTitle) {
-        if (vm.stageTitle != null) {
-            delay(2500)
-            vm.selfTestCapture()
-        }
-    }
-
-    LaunchedEffect(vm.currentModel?.name) {
-        if (vm.currentModel != null) {
-            delay(1500)
-            vm.selfTestCapture()
-        }
-    }
 
     LaunchedEffect(glView) {
         while (true) {
@@ -425,7 +413,13 @@ fun ViewerScreen(vm: ViewerViewModel) {
                         }
                     }
                 }
-                if (vm.tab == 2) {
+                if (vm.tab == 3) {
+                    LinkGroupPane(vm = vm, onCreateGroup = {
+                        urlText = ""
+                        groupName = ""
+                        showUrlDialog = true
+                    })
+                } else if (vm.tab == 2) {
                     InteractionListPane(
                         vm = vm,
                         onPickCafe = { interaction ->
@@ -501,15 +495,24 @@ fun ViewerScreen(vm: ViewerViewModel) {
     if (showUrlDialog) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showUrlDialog = false },
-            title = { Text("从链接导入") },
+            title = { Text("新建链接分组") },
             text = {
                 Column {
-                    Text("粘贴 .glb 的直链地址（https://…）", fontSize = 12.sp)
-                    androidx.compose.material3.OutlinedTextField(
+                    OutlinedTextField(
+                        value = groupName,
+                        onValueChange = { groupName = it },
+                        singleLine = true,
+                        label = { Text("分组名称") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+                    Text("每行一个 .glb 直链，先存成分组，勾选后再下载", fontSize = 11.sp)
+                    OutlinedTextField(
                         value = urlText,
                         onValueChange = { urlText = it },
-                        singleLine = true,
-                        label = { Text("链接") },
+                        minLines = 4,
+                        maxLines = 8,
+                        label = { Text("链接（每行一个）") },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -520,9 +523,10 @@ fun ViewerScreen(vm: ViewerViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.importUrl(urlText, urlAsMotion)
+                    val group = vm.createLinkGroup(groupName, urlText, urlAsMotion)
                     showUrlDialog = false
-                }) { Text("导入") }
+                    if (group != null) vm.tab = 3
+                }) { Text("创建分组") }
             },
             dismissButton = {
                 TextButton(onClick = { showUrlDialog = false }) { Text("取消") }

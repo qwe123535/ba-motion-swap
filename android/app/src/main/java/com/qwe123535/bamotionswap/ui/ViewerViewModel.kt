@@ -10,6 +10,9 @@ import androidx.lifecycle.viewModelScope
 import com.qwe123535.bamotionswap.data.Manifest
 import com.qwe123535.bamotionswap.data.ModelEntry
 import com.qwe123535.bamotionswap.data.ModelRepository
+import com.qwe123535.bamotionswap.data.LinkEntry
+import com.qwe123535.bamotionswap.data.LinkGroup
+import com.qwe123535.bamotionswap.data.LinkGroupStore
 import com.qwe123535.bamotionswap.data.Prefs
 import com.qwe123535.bamotionswap.engine.Clip
 import com.qwe123535.bamotionswap.engine.LoadedModel
@@ -88,6 +91,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var furnitureNamesMap: Map<String, String> = emptyMap()
 
+    private val linkStore = LinkGroupStore(app)
+    val linkGroups = androidx.compose.runtime.mutableStateListOf<LinkGroup>()
+    var downloadingGroup by mutableStateOf<String?>(null)
+
     val localModels = androidx.compose.runtime.mutableStateListOf<LocalAsset>()
     val localMotions = androidx.compose.runtime.mutableStateListOf<LocalAsset>()
 
@@ -106,6 +113,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     val currentClip: Clip? get() = clips.getOrNull(clipIndex)
 
     init {
+        linkGroups.addAll(linkStore.load())
         viewModelScope.launch {
             val m = withContext(Dispatchers.IO) { repo.manifest }
             withContext(Dispatchers.IO) {
@@ -293,6 +301,120 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearError() { error = null }
+
+    // ---- link groups ----
+
+    private fun persistGroups() {
+        linkStore.save(linkGroups.toList())
+    }
+
+    fun createLinkGroup(name: String, urlsText: String, asMotion: Boolean): LinkGroup? {
+        val urls = urlsText.split('\n', ',', ' ')
+            .map { it.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
+        if (urls.isEmpty()) {
+            error = "没有识别到有效的 http(s) 链接"
+            return null
+        }
+        val group = LinkGroup(
+            id = System.currentTimeMillis().toString(),
+            name = name.ifBlank { "链接分组 " + (linkGroups.size + 1) },
+            links = urls.map { LinkEntry(it) }.toMutableList(),
+            asMotion = asMotion,
+        )
+        linkGroups.add(group)
+        persistGroups()
+        return group
+    }
+
+    fun renameGroup(group: LinkGroup, name: String) {
+        group.name = name
+        persistGroups()
+    }
+
+    fun deleteGroup(group: LinkGroup) {
+        linkGroups.remove(group)
+        persistGroups()
+    }
+
+    fun mergeGroups(target: LinkGroup, source: LinkGroup) {
+        val existing = target.links.map { it.url }.toSet()
+        source.links.filter { it.url !in existing }.forEach { target.links.add(it) }
+        linkGroups.remove(source)
+        persistGroups()
+    }
+
+    fun setGroupMotion(group: LinkGroup, asMotion: Boolean) {
+        group.asMotion = asMotion
+        persistGroups()
+    }
+
+    fun toggleAll(group: LinkGroup, selected: Boolean) {
+        group.links.forEach { it.selected = selected }
+        persistGroups()
+    }
+
+    /** Downloads only the ticked links of a group. */
+    fun downloadGroup(group: LinkGroup) {
+        val targets = group.links.filter { it.selected && it.state != "已完成" && it.state != "下载中" }
+        if (targets.isEmpty()) {
+            error = "没有勾选待下载的链接"
+            return
+        }
+        viewModelScope.launch {
+            loading = true
+            error = null
+            downloadingGroup = group.id
+            var done = 0
+            try {
+                targets.forEachIndexed { index, entry ->
+                    entry.state = "下载中"
+                    loadingText = "下载 ${index + 1}/${targets.size} " + entry.displayName
+                    progress = 0f
+                    try {
+                        val bytes = withContext(Dispatchers.IO) {
+                            val request = okhttp3.Request.Builder().url(entry.url)
+                                .header("User-Agent", "BAMotionSwap").build()
+                            repo.httpClient.newCall(request).execute().use { response ->
+                                if (!response.isSuccessful) throw IllegalStateException("HTTP " + response.code)
+                                response.body?.bytes() ?: throw IllegalStateException("空响应")
+                            }
+                        }
+                        val name = entry.displayName.ifEmpty { "链接资源" }
+                        val model = withContext(Dispatchers.Default) {
+                            ModelLoader.load(name, GltfDoc.parseGlb(bytes))
+                        }
+                        entry.importedName = name
+                        entry.state = "已完成"
+                        done++
+                        if (group.asMotion) {
+                            localMotions.add(LocalAsset(name, model, true))
+                        } else {
+                            localModels.add(LocalAsset(name, model, false))
+                        }
+                        Diagnostics.log("link", "imported " + entry.url + " meshes=" + model.meshes.size + " clips=" + model.clips.size)
+                    } catch (t: Throwable) {
+                        entry.state = "失败"
+                        Diagnostics.log("link-fail", Diagnostics.stackTrace(t))
+                    }
+                    progress = (index + 1).toFloat() / targets.size
+                }
+                persistGroups()
+                if (done > 0) {
+                    if (group.asMotion) {
+                        localMotions.lastOrNull()?.let { selectLocalMotion(it) }
+                    } else {
+                        localModels.lastOrNull()?.let { selectLocalModel(it) }
+                    }
+                }
+            } finally {
+                loading = false
+                loadingText = null
+                downloadingGroup = null
+            }
+        }
+    }
 
     /** Imports one or more .glb files chosen by the user. Animations may contain no meshes. */
     fun importUris(uris: List<android.net.Uri>, asMotion: Boolean) {
@@ -557,27 +679,6 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         uri.getQueryParameter("anim")?.let { name ->
             val index = clips.indexOfFirst { it.name == name }
             if (index >= 0) selectClip(index)
-        }
-    }
-
-    /** Renders the current model once and saves it to Downloads, so rendering can be verified. */
-    fun selfTestCapture() {
-        val view = glView ?: return
-        val ctx = getApplication<Application>()
-        view.queueEvent {
-            try {
-                val bmp = view.rendererRef.capture(view.state, 720, 960, false, null)
-                if (bmp != null) {
-                    val name = "selftest-" + System.currentTimeMillis() + ".png"
-                    val uri = Diagnostics.savePng(ctx, bmp, name)
-                    Diagnostics.log("selftest", "captured " + uri)
-                    bmp.recycle()
-                } else {
-                    Diagnostics.log("selftest", "capture returned null: " + view.rendererRef.lastError)
-                }
-            } catch (t: Throwable) {
-                Diagnostics.log("selftest-fail", Diagnostics.stackTrace(t))
-            }
         }
     }
 
