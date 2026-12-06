@@ -255,6 +255,7 @@ class SceneRenderer {
             boneTextures[i] = ids[0]
         }
 
+        model.releaseCpuGeometry()
         return GpuModel(model, meshes, textures, boneTextures, boneBuffers)
     }
 
@@ -432,6 +433,7 @@ class SceneRenderer {
                     state.player.advance(dt)
                     primary.gpu.model.scene.resetPose()
                     state.player.apply(primary.gpu.model.scene)
+                    state.player.applyCrossfade(primary.gpu.model.scene, dt)
                     primary.gpu.model.scene.updateWorldTransforms()
                 }
                 updateBones(primary)
@@ -516,6 +518,7 @@ class SceneRenderer {
 
         model.scene.resetPose()
         actor.player.apply(model.scene)
+        actor.player.applyCrossfade(model.scene, dt)
         model.scene.updateWorldTransforms()
     }
 

@@ -48,11 +48,63 @@ class AnimationPlayer {
 
     private val tmpValues = FloatArray(64)
 
-    fun setClip(newClip: Clip?, keepTime: Boolean = false) {
+    /** Pose snapshot used to crossfade from the previous clip. */
+    private var fadeFrom: FloatArray? = null
+    private var fadeLeft = 0f
+    private var fadeTotal = 0.02f
+    private var fadeSceneSize = 0
+
+    var crossfadeSeconds = 0.22f
+
+    fun setClip(newClip: Clip?, keepTime: Boolean = false, scene: Scene? = null) {
+        if (scene != null && clip != null && newClip != null && crossfadeSeconds > 0f) {
+            snapshotPose(scene)
+            fadeLeft = crossfadeSeconds
+            fadeTotal = crossfadeSeconds
+        } else {
+            fadeFrom = null
+            fadeLeft = 0f
+        }
         clip = newClip
         duration = newClip?.duration ?: 0f
         if (!keepTime) time = 0f
         if (time > duration) time = 0f
+    }
+
+    private fun snapshotPose(scene: Scene) {
+        val stride = 10 // 3 translation + 4 rotation + 3 scale
+        val data = FloatArray(scene.nodes.size * stride)
+        for ((i, n) in scene.nodes.withIndex()) {
+            val o = i * stride
+            System.arraycopy(n.translation, 0, data, o, 3)
+            System.arraycopy(n.rotation, 0, data, o + 3, 4)
+            System.arraycopy(n.scale, 0, data, o + 7, 3)
+        }
+        fadeFrom = data
+        fadeSceneSize = scene.nodes.size
+    }
+
+    /** Blends the freshly applied pose towards the snapshot taken when the clip changed. */
+    fun applyCrossfade(scene: Scene, dtSeconds: Float) {
+        val from = fadeFrom ?: return
+        if (fadeLeft <= 0f) { fadeFrom = null; return }
+        fadeLeft -= dtSeconds
+        val k = (fadeLeft / fadeTotal).coerceIn(0f, 1f) // 1 = old pose, 0 = new pose
+        if (fadeSceneSize != scene.nodes.size) { fadeFrom = null; return }
+        val stride = 10
+        val tmpQ = FloatArray(4)
+        for ((i, n) in scene.nodes.withIndex()) {
+            val o = i * stride
+            n.translation[0] = n.translation[0] + (from[o] - n.translation[0]) * k
+            n.translation[1] = n.translation[1] + (from[o + 1] - n.translation[1]) * k
+            n.translation[2] = n.translation[2] + (from[o + 2] - n.translation[2]) * k
+            Quat.slerp(tmpQ, n.rotation, floatArrayOf(from[o + 3], from[o + 4], from[o + 5], from[o + 6]), k)
+            System.arraycopy(tmpQ, 0, n.rotation, 0, 4)
+            n.scale[0] = n.scale[0] + (from[o + 7] - n.scale[0]) * k
+            n.scale[1] = n.scale[1] + (from[o + 8] - n.scale[1]) * k
+            n.scale[2] = n.scale[2] + (from[o + 9] - n.scale[2]) * k
+        }
+        if (fadeLeft <= 0f) fadeFrom = null
     }
 
     fun advance(dtSeconds: Float) {

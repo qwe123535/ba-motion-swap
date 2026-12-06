@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
@@ -130,6 +132,11 @@ fun ModelListPane(
                 onClick = { vm.onlyStudents = !vm.onlyStudents },
                 label = { Text("仅学生") },
             )
+            FilterChip(
+                selected = vm.onlyFavorites,
+                onClick = { vm.onlyFavorites = !vm.onlyFavorites },
+                label = { Text("收藏") },
+            )
         }
 
         Text(
@@ -159,15 +166,27 @@ fun ModelListPane(
                 ) {
                     ModelIconFromAssets(entry.iconAsset)
                     Column(modifier = Modifier.weight(1f)) {
+                        val zh = vm.chineseName(entry)
                         Text(
-                            text = entry.name,
+                            text = zh ?: entry.name,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             fontSize = 14.sp,
                         )
+                        if (zh != null) {
+                            Text(entry.name, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
                         Text(
                             text = formatBytes(entry.size) + if (cached) " · 已下载" else "",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { vm.toggleFavorite(entry) }) {
+                        Icon(
+                            if (vm.isFavorite(entry)) Icons.Default.Star else Icons.Outlined.StarBorder,
+                            contentDescription = "收藏",
+                            modifier = Modifier.size(18.dp),
+                            tint = if (vm.isFavorite(entry)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (selected) {

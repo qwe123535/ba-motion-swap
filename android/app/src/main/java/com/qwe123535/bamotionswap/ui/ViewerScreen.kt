@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -77,6 +78,8 @@ fun ViewerScreen(vm: ViewerViewModel) {
     var currentTime by remember { mutableStateOf(0f) }
     var duration by remember { mutableStateOf(0f) }
     var glView by remember { mutableStateOf<ViewerGlView?>(null) }
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
     val panoramaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.importPanorama(uri)
     }
@@ -339,9 +342,9 @@ fun ViewerScreen(vm: ViewerViewModel) {
         }
     }
 
-    if (showList) {
-        ModalBottomSheet(onDismissRequest = { showList = false }) {
-            Column(modifier = Modifier.fillMaxWidth().height(600.dp)) {
+    val listPane: @Composable () -> Unit = {
+        androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surface) {
+            Column(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -438,6 +441,24 @@ fun ViewerScreen(vm: ViewerViewModel) {
                     }
                 }
             }
+
+        }
+    }
+
+    if (showList) {
+        if (isLandscape) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { showList = false }) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    androidx.compose.material3.Surface(modifier = Modifier.width(430.dp).fillMaxHeight()) {
+                        listPane()
+                    }
+                    androidx.compose.foundation.layout.Spacer(
+                        modifier = Modifier.weight(1f).fillMaxHeight().clickable { showList = false },
+                    )
+                }
+            }
+        } else {
+            ModalBottomSheet(onDismissRequest = { showList = false }) { listPane() }
         }
     }
 

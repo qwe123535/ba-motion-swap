@@ -45,6 +45,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var manifest by mutableStateOf<Manifest?>(null)
         private set
 
+    var favorites by mutableStateOf(prefs.favorites)
+        private set
+    var recents by mutableStateOf(prefs.recents)
+        private set
+    var onlyFavorites by mutableStateOf(false)
+
     var query by mutableStateOf("")
     var tab by mutableStateOf(0)               // 0 = 模型, 1 = 动作来源
     var onlyDownloaded by mutableStateOf(false)
@@ -156,7 +162,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val m = manifest ?: return emptyList()
         val q = query.trim().lowercase()
         return m.models.filter { e ->
-            if (q.isNotEmpty() && !e.name.lowercase().contains(q) && !e.base.lowercase().contains(q)) return@filter false
+            if (onlyFavorites && !favorites.contains(e.name)) return@filter false
+            if (q.isNotEmpty()) {
+                val zh = repo.chineseNames[e.name] ?: ""
+                if (!e.name.lowercase().contains(q) && !e.base.lowercase().contains(q) && !zh.contains(q)) return@filter false
+            }
             if (onlyDownloaded && !repo.isCached(e)) return@filter false
             if (onlyStudents && e.isNpc) return@filter false
             if (onlyNpc && !e.isNpc) return@filter false
@@ -168,6 +178,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         if (current?.name == entry.name && currentModel != null) return
         current = entry
         prefs.lastModel = entry.name
+        pushRecent(entry.name)
         load(entry, isMotion = false)
     }
 
@@ -237,6 +248,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                         view.submitModel(model)
                     }
                 }
+                withContext(Dispatchers.IO) { repo.enforceCacheLimit() }
                 refreshCacheSize()
             } catch (t: Throwable) {
                 Diagnostics.log("load-fail", Diagnostics.stackTrace(t))
@@ -253,12 +265,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         clipIndex = index
         val view = glView ?: return
         if (motionSwap && motionModel != null) {
-            view.state.motionPlayer.setClip(clips[index])
+            view.state.motionPlayer.setClip(clips[index], scene = view.state.motionModel?.scene)
             view.state.motionPlayer.playing = playing
             view.state.motionPlayer.speed = speed
             view.state.motionPlayer.loop = loop
         } else {
-            view.state.player.setClip(clips[index])
+            view.state.player.setClip(clips[index], scene = view.state.model?.scene)
             view.state.player.playing = playing
         }
     }
@@ -302,6 +314,27 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearError() { error = null }
+
+    fun toggleFavorite(entry: ModelEntry) {
+        val next = if (favorites.contains(entry.name)) favorites - entry.name else favorites + entry.name
+        favorites = next
+        prefs.favorites = next
+    }
+
+    fun isFavorite(entry: ModelEntry): Boolean = favorites.contains(entry.name)
+
+    fun chineseName(entry: ModelEntry): String? = repo.chineseNames[entry.name]
+
+    private fun pushRecent(name: String) {
+        val next = (listOf(name) + recents.filter { it != name }).take(20)
+        recents = next
+        prefs.recents = next
+    }
+
+    fun recentEntries(): List<ModelEntry> {
+        val m = manifest ?: return emptyList()
+        return recents.mapNotNull { m.byName[it] }
+    }
 
     // ---- link groups ----
 
@@ -517,7 +550,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         view.submitStage(null)
         view.state.model = asset.model
         if (!keepCamera) view.state.frameRequested = true
-        view.state.player.setClip(asset.model.clips.firstOrNull())
+        view.state.player.setClip(asset.model.clips.firstOrNull(), scene = view.state.model?.scene)
         view.state.player.playing = playing
         view.submitModel(asset.model)
         Diagnostics.log("import", "selected model ${asset.name} clips=${asset.model.clips.size}")

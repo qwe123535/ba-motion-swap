@@ -55,6 +55,14 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("loop", true)
         set(v) = sp.edit().putBoolean("loop", v).apply()
 
+    var favorites: Set<String>
+        get() = sp.getStringSet("favorites", emptySet()) ?: emptySet()
+        set(v) = sp.edit().putStringSet("favorites", v).apply()
+
+    var recents: List<String>
+        get() = (sp.getString("recents", "") ?: "").split("\n").filter { it.isNotEmpty() }
+        set(v) = sp.edit().putString("recents", v.take(20).joinToString("\n")).apply()
+
     var lastModel: String?
         get() = sp.getString("lastModel", null)
         set(v) = sp.edit().putString("lastModel", v).apply()

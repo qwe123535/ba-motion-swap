@@ -3,16 +3,26 @@ package com.qwe123535.bamotionswap.engine
 enum class MeshRole { BODY, MOUTH, HALO, PROP, HEADGEAR, ACCESSORY, OTHER }
 
 class PrimitiveData(
-    val positions: FloatArray,
-    val normals: FloatArray?,
-    val uvs: FloatArray?,
-    val joints: IntArray?,
-    val weights: FloatArray?,
-    val indices: IntArray,
-    val morphPositions: List<FloatArray>,
+    var positions: FloatArray,
+    var normals: FloatArray?,
+    var uvs: FloatArray?,
+    var joints: IntArray?,
+    var weights: FloatArray?,
+    var indices: IntArray,
+    var morphPositions: List<FloatArray>,
     val materialIndex: Int,
     val vertexCount: Int,
-)
+) {
+    fun releaseCpu() {
+        positions = FloatArray(0)
+        normals = null
+        uvs = null
+        joints = null
+        weights = null
+        indices = IntArray(0)
+        morphPositions = emptyList()
+    }
+}
 
 class MeshData(
     val name: String,
@@ -50,6 +60,13 @@ class LoadedModel(
     val textureMimeTypes: List<String?>,
 ) {
     val bones: List<String> get() = skeletons.firstOrNull()?.jointNames?.toList() ?: emptyList()
+
+    /** Drops the CPU-side geometry once it lives on the GPU; animations and bones stay usable. */
+    fun releaseCpuGeometry() {
+        for (mesh in meshes) {
+            for (p in mesh.primitives) p.releaseCpu()
+        }
+    }
 
     fun clipsMatching(prefix: String): List<Clip> = clips.filter { it.name.startsWith(prefix, ignoreCase = true) }
 }

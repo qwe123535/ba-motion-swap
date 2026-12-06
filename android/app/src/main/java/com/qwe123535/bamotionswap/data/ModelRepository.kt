@@ -17,6 +17,10 @@ import java.util.concurrent.TimeUnit
  */
 class ModelRepository(private val context: Context) {
 
+    companion object {
+        const val DEFAULT_CACHE_LIMIT = 3L * 1024 * 1024 * 1024
+    }
+
     /** Shared HTTP client, also used for importing models from links. */
     val httpClient: OkHttpClient get() = client
 
@@ -28,6 +32,16 @@ class ModelRepository(private val context: Context) {
 
     private val cacheDir: File by lazy {
         File(context.filesDir, "models").apply { mkdirs() }
+    }
+
+    /** English model name -> 简体中文名, from assets/name-zh.json. */
+    val chineseNames: Map<String, String> by lazy {
+        runCatching {
+            val text = context.assets.open("name-zh.json").bufferedReader().use { it.readText() }
+            @Suppress("UNCHECKED_CAST")
+            val map = com.qwe123535.bamotionswap.gltf.Json.parse(text) as? Map<String, Any?>
+            map?.entries?.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }?.toMap() ?: emptyMap()
+        }.getOrDefault(emptyMap())
     }
 
     val manifest: Manifest by lazy {
@@ -43,6 +57,18 @@ class ModelRepository(private val context: Context) {
     fun isCached(entry: ModelEntry): Boolean = cachedFile(entry) != null
 
     fun cachedSize(): Long = cacheDir.listFiles()?.sumOf { it.length() } ?: 0L
+
+    /** Keeps the download cache under [limitBytes], deleting the least recently used files first. */
+    fun enforceCacheLimit(limitBytes: Long = DEFAULT_CACHE_LIMIT) {
+        val files = cacheDir.listFiles()?.sortedBy { it.lastModified() } ?: return
+        var total = files.sumOf { it.length() }
+        for (f in files) {
+            if (total <= limitBytes) break
+            if (f.name.endsWith(".part")) continue
+            val size = f.length()
+            if (f.delete()) total -= size
+        }
+    }
 
     fun clearCache() {
         cacheDir.listFiles()?.forEach { it.delete() }
@@ -89,15 +115,20 @@ class ModelRepository(private val context: Context) {
             val tmp = File(cacheDir, dest.name + ".part")
             try {
                 Diagnostics.log("net", "try " + url)
-                val request = Request.Builder().url(url).header("User-Agent", "BAMotionSwap").build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("HTTP " + response.code)
+                // resume a partial file when the server supports ranges
+                val already = if (tmp.exists()) tmp.length() else 0L
+                val builder = Request.Builder().url(url).header("User-Agent", "BAMotionSwap")
+                if (already > 0) builder.header("Range", "bytes=" + already + "-")
+                client.newCall(builder.build()).execute().use { response ->
+                    val resumed = response.code == 206
+                    if (!response.isSuccessful && !resumed) throw IOException("HTTP " + response.code)
                     val body = response.body ?: throw IOException("empty body")
-                    val total = body.contentLength()
+                    val remaining = body.contentLength()
+                    val total = if (resumed) already + remaining else remaining
                     body.byteStream().use { input ->
-                        tmp.outputStream().use { out ->
+                        java.io.FileOutputStream(tmp, resumed).use { out ->
                             val buf = ByteArray(64 * 1024)
-                            var read = 0L
+                            var read = if (resumed) already else 0L
                             var last = 0L
                             while (true) {
                                 val n = input.read(buf)
