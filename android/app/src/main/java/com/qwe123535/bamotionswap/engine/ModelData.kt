@@ -52,7 +52,7 @@ class LoadedModel(
     val meshes: List<MeshData>,
     val materials: List<MaterialData>,
     val skeletons: List<Skeleton>,
-    val clips: List<Clip>,
+    val clips: MutableList<Clip>,
     val bounds: Aabb,
     val height: Float,
     /** Images referenced by materials, decoded lazily by the renderer. */

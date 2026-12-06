@@ -74,6 +74,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
     var showMenu by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
     var showSlots by remember { mutableStateOf(false) }
+    var showBones by remember { mutableStateOf(false) }
     var timeFraction by remember { mutableStateOf(0f) }
     var isPlaying by remember { mutableStateOf(vm.playing) }
     var currentTime by remember { mutableStateOf(0f) }
@@ -200,6 +201,10 @@ fun ViewerScreen(vm: ViewerViewModel) {
                     DropdownMenuItem(text = { Text("导出…") }, onClick = {
                         showMenu = false
                         showExport = true
+                    })
+                    DropdownMenuItem(text = { Text("骨骼微调…") }, onClick = {
+                        showMenu = false
+                        showBones = true
                     })
                     DropdownMenuItem(text = { Text("重置相机") }, onClick = {
                         showMenu = false
@@ -350,7 +355,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                     Spacer(Modifier.height(12.dp))
-                    Text(vm.loadingText ?: "加载中…", color = Color.White)
+                    Text(vm.loadingText ?: "加载中…", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     if (vm.progress > 0f && vm.progress < 1f) {
                         Spacer(Modifier.height(8.dp))
                         Box(modifier = Modifier.width(220.dp)) {
@@ -358,6 +363,10 @@ fun ViewerScreen(vm: ViewerViewModel) {
                         }
                         Spacer(Modifier.height(6.dp))
                         Text("${(vm.progress * 100).toInt()}%", color = Color.White, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    androidx.compose.material3.OutlinedButton(onClick = { vm.cancelLoading() }) {
+                        Text("取消", color = Color.White)
                     }
                 }
             }
@@ -594,6 +603,10 @@ fun ViewerScreen(vm: ViewerViewModel) {
                 TextButton(onClick = { showUrlDialog = false }) { Text("取消") }
             },
         )
+    }
+
+    if (showBones) {
+        BoneEditorDialog(vm = vm, onDismiss = { showBones = false })
     }
 
     if (showExport) {

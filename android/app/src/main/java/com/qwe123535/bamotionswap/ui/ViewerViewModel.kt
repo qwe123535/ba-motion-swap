@@ -67,6 +67,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var motionModel by mutableStateOf<LoadedModel?>(null)
         private set
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     var loading by mutableStateOf(false)
         private set
     var loadingText by mutableStateOf<String?>(null)
@@ -110,6 +112,81 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var victoryGroups by mutableStateOf<List<VictoryGroup>>(emptyList())
         private set
     var replacingSlot by mutableStateOf<Int?>(null)
+
+    // ---- manual bone posing ----
+    var boneEditTarget by mutableStateOf<String?>(null)
+    var boneRotX by mutableStateOf(0f)
+    var boneRotY by mutableStateOf(0f)
+    var boneRotZ by mutableStateOf(0f)
+    private var customClipCount = 0
+
+    val editableBones: List<String>
+        get() {
+            val model = currentModel ?: return emptyList()
+            val joints = model.skeletons.firstOrNull()?.jointNames?.toList() ?: emptyList()
+            val body = joints.filter { it.startsWith("Bip001", true) }
+            return (body.ifEmpty { joints }).sorted()
+        }
+
+    fun selectBone(name: String) {
+        boneEditTarget = name
+        boneRotX = 0f; boneRotY = 0f; boneRotZ = 0f
+        applyBoneRotation()
+    }
+
+    fun applyBoneRotation() {
+        val name = boneEditTarget ?: return
+        val view = glView ?: return
+        if (boneRotX == 0f && boneRotY == 0f && boneRotZ == 0f) {
+            view.state.boneOverrides = emptyMap()
+            return
+        }
+        val qx = FloatArray(4); val qy = FloatArray(4); val qz = FloatArray(4)
+        val qxy = FloatArray(4); val q = FloatArray(4)
+        com.qwe123535.bamotionswap.engine.Quat.fromAxisAngle(qx, 1f, 0f, 0f, Math.toRadians(boneRotX.toDouble()).toFloat())
+        com.qwe123535.bamotionswap.engine.Quat.fromAxisAngle(qy, 0f, 1f, 0f, Math.toRadians(boneRotY.toDouble()).toFloat())
+        com.qwe123535.bamotionswap.engine.Quat.fromAxisAngle(qz, 0f, 0f, 1f, Math.toRadians(boneRotZ.toDouble()).toFloat())
+        com.qwe123535.bamotionswap.engine.Quat.multiply(qxy, qy, qx)
+        com.qwe123535.bamotionswap.engine.Quat.multiply(q, qz, qxy)
+        view.state.boneOverrides = mapOf(name to q)
+    }
+
+    fun clearBoneRotation() {
+        boneRotX = 0f; boneRotY = 0f; boneRotZ = 0f
+        glView?.state?.boneOverrides = emptyMap()
+    }
+
+    /** Bakes the manual rotation into a reusable clip and selects it. */
+    fun saveBoneAsClip() {
+        val name = boneEditTarget ?: return
+        val model = currentModel ?: return
+        val view = glView ?: return
+        val override = view.state.boneOverrides[name] ?: run {
+            error = "先旋转骨骼再保存"
+            return
+        }
+        val node = model.scene.nodeByName(name) ?: return
+        val value = FloatArray(4)
+        com.qwe123535.bamotionswap.engine.Quat.multiply(value, node.restRotation, override)
+        com.qwe123535.bamotionswap.engine.Quat.normalize(value, value)
+        val track = com.qwe123535.bamotionswap.engine.Track(
+            node = node.index,
+            path = com.qwe123535.bamotionswap.engine.TrackPath.ROTATION,
+            times = floatArrayOf(0f, 1f),
+            values = floatArrayOf(value[0], value[1], value[2], value[3], value[0], value[1], value[2], value[3]),
+            components = 4,
+            interpolation = com.qwe123535.bamotionswap.engine.Interpolation.LINEAR,
+        )
+        customClipCount++
+        val clip = com.qwe123535.bamotionswap.engine.Clip("自定义动作 " + customClipCount, 1f, listOf(track))
+        model.clips.add(clip)
+        clips = model.clips.toList()
+        clipIndex = clips.size - 1
+        view.state.player.setClip(clip, scene = model.scene)
+        view.state.boneOverrides = emptyMap()
+        boneRotX = 0f; boneRotY = 0f; boneRotZ = 0f
+        Diagnostics.log("bones", "saved clip " + clip.name + " bone=" + name)
+    }
 
     private var activeInteraction: Interaction? = null
     private var activeFurniture: LoadedModel? = null
@@ -218,7 +295,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun load(entry: ModelEntry, isMotion: Boolean) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             bootGuard.edit().putBoolean("loading", true).apply()
             loading = true
             error = null
@@ -344,6 +422,17 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearError() { error = null }
+
+    /** Aborts whatever download/parse is running so the UI cannot get stuck. */
+    fun cancelLoading() {
+        loadJob?.cancel()
+        loadJob = null
+        loading = false
+        loadingText = null
+        progress = 0f
+        bootGuard.edit().putBoolean("loading", false).apply()
+        Diagnostics.log("load", "cancelled by user")
+    }
 
     fun toggleFavorite(entry: ModelEntry) {
         val next = if (favorites.contains(entry.name)) favorites - entry.name else favorites + entry.name
@@ -612,15 +701,20 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.getOrNull()
 
-    private suspend fun loadModelFromPath(path: String, label: String): LoadedModel = withContext(Dispatchers.Default) {
+    private suspend fun loadModelFromPath(path: String, label: String): LoadedModel {
+        loadingText = "下载 " + label + "（" + path.substringAfterLast('/') + "）"
+        progress = 0f
         val file = repo.downloadPath(path) { p -> progress = p }
         loadingText = "解析 " + label
         val bytes = file.readBytes()
-        ModelLoader.load(label, GltfDoc.parseGlb(bytes))
+        return withContext(Dispatchers.Default) {
+            ModelLoader.load(label, GltfDoc.parseGlb(bytes))
+        }
     }
 
     fun loadInteraction(interaction: Interaction) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             loading = true
             error = null
             progress = 0f
@@ -669,7 +763,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadVictory(group: VictoryGroup) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             loading = true
             error = null
             progress = 0f

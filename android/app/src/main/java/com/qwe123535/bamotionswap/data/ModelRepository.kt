@@ -25,8 +25,9 @@ class ModelRepository(private val context: Context) {
     val httpClient: OkHttpClient get() = client
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(75, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -161,12 +162,9 @@ class ModelRepository(private val context: Context) {
         val raw = "https://raw.githubusercontent.com/$repo/$commit/$p"
         return listOf(
             raw,
-            "https://cdn.jsdelivr.net/gh/$repo@$commit/$p",
             "https://ghproxy.net/$raw",
-            "https://gh-proxy.com/$raw",
+            "https://cdn.jsdelivr.net/gh/$repo@$commit/$p",
             "https://ghfast.top/$raw",
-            "https://raw.gitmirror.com/$repo/$commit/$p",
-            "https://github.moeyy.xyz/$raw",
         )
     }
 

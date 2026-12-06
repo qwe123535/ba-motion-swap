@@ -51,6 +51,7 @@ private class GpuActor(
     val player: AnimationPlayer,
     val isPrimary: Boolean,
     val motionModel: LoadedModel? = null,
+    val propsOnly: Boolean = false,
 ) {
     var currentClipName: String? = null
     var currentMotionClipName: String? = null
@@ -74,6 +75,10 @@ class SceneRenderer {
     private var stage: Stage? = null
     private var stageTime = 0f
 
+    /** Extra actor drawing only the donor's props (weapon, bag, …) during a motion swap. */
+    private var propActor: GpuActor? = null
+    private var propActorSource: LoadedModel? = null
+
     private var uViewProj = -1
     private var uModel = -1
     private var uBones = -1
@@ -95,6 +100,7 @@ class SceneRenderer {
     private var uOutlineColor = -1
     private var uIsOutline = -1
     private var uTint = -1
+    private var uSpecular = -1
 
     private var sViewProj = -1
     private var sCenter = -1
@@ -141,6 +147,7 @@ class SceneRenderer {
         uOutlineColor = GLES30.glGetUniformLocation(charProgram, "uOutlineColor")
         uIsOutline = GLES30.glGetUniformLocation(charProgram, "uIsOutline")
         uTint = GLES30.glGetUniformLocation(charProgram, "uTint")
+        uSpecular = GLES30.glGetUniformLocation(charProgram, "uSpecular")
 
         sViewProj = GLES30.glGetUniformLocation(shadowProgram, "uViewProj")
         sCenter = GLES30.glGetUniformLocation(shadowProgram, "uCenter")
@@ -446,11 +453,15 @@ class SceneRenderer {
                     state.motionPlayer.apply(donor.scene)
                     donor.scene.updateWorldTransforms()
                     MotionSwap.apply(primary.gpu.model, donor)
+                    ensurePropActor(donor)
+                    propActor?.let { updateBones(it) }
                 } else {
+                    if (propActor != null) dropPropActor()
                     state.player.advance(dt)
                     primary.gpu.model.scene.resetPose()
                     state.player.apply(primary.gpu.model.scene)
                     state.player.applyCrossfade(primary.gpu.model.scene, dt)
+                    applyBoneOverrides(primary.gpu.model, state)
                     primary.gpu.model.scene.updateWorldTransforms()
                 }
                 updateBones(primary)
@@ -484,13 +495,58 @@ class SceneRenderer {
         GLES30.glUniform1i(uBaseTex, 0)
         GLES30.glUniform3f(uTint, 1f, 1f, 1f)
 
+        val drawList = ArrayList<GpuActor>(actors.size + 1)
+        drawList.addAll(actors)
+        propActor?.let { drawList.add(it) }
+
         if (state.outlines) {
             GLES30.glEnable(GLES30.GL_CULL_FACE)
             GLES30.glCullFace(GLES30.GL_FRONT)
-            for (a in actors) for (m in a.gpu.meshes) if (shouldDraw(m, a.gpu.model, state)) drawMesh(a, m, state, true)
+            for (a in drawList) for (m in a.gpu.meshes) {
+                if (a.propsOnly && m.role != MeshRole.PROP) continue
+                if (shouldDraw(m, a.gpu.model, state)) drawMesh(a, m, state, true)
+            }
             GLES30.glDisable(GLES30.GL_CULL_FACE)
         }
-        for (a in actors) for (m in a.gpu.meshes) if (shouldDraw(m, a.gpu.model, state)) drawMesh(a, m, state, false)
+        for (a in drawList) for (m in a.gpu.meshes) {
+            if (a.propsOnly && m.role != MeshRole.PROP) continue
+            if (shouldDraw(m, a.gpu.model, state)) drawMesh(a, m, state, false)
+        }
+    }
+
+    private fun applyBoneOverrides(model: LoadedModel, state: ViewerState) {
+        val overrides = state.boneOverrides
+        if (overrides.isEmpty()) return
+        val out = FloatArray(4)
+        for ((name, q) in overrides) {
+            val node = model.scene.nodeByName(name) ?: continue
+            com.qwe123535.bamotionswap.engine.Quat.multiply(out, node.rotation, q)
+            com.qwe123535.bamotionswap.engine.Quat.normalize(out, out)
+            System.arraycopy(out, 0, node.rotation, 0, 4)
+        }
+    }
+
+    private fun ensurePropActor(donor: LoadedModel) {
+        if (propActorSource === donor && propActor != null) return
+        propActor?.let { releaseGpu(it.gpu) }
+        propActor = null
+        propActorSource = null
+        if (donor.meshes.none { it.role == MeshRole.PROP }) return
+        val gpu = try {
+            uploadGpu(donor)
+        } catch (t: Throwable) {
+            com.qwe123535.bamotionswap.Diagnostics.log("props-fail", com.qwe123535.bamotionswap.Diagnostics.stackTrace(t))
+            return
+        }
+        propActor = GpuActor(gpu, identity.copyOf(), emptyList(), AnimationPlayer(), false, null, true)
+        propActorSource = donor
+        com.qwe123535.bamotionswap.Diagnostics.log("props", "donor prop actor ready: " + donor.name)
+    }
+
+    private fun dropPropActor() {
+        propActor?.let { releaseGpu(it.gpu) }
+        propActor = null
+        propActorSource = null
     }
 
     private fun poseActor(actor: GpuActor, globalTime: Float, dt: Float, state: ViewerState) {
@@ -631,6 +687,15 @@ class SceneRenderer {
             GLES30.glUniform1i(uIsOutline, if (outline) 1 else 0)
             if (outline) {
                 GLES30.glUniform3f(uOutlineColor, 0.07f, 0.06f, 0.10f)
+                GLES30.glUniform4fv(uBaseColor, 1, mat?.baseColorFactor ?: floatArrayOf(1f, 1f, 1f, 1f), 0)
+                val texIndex = mat?.imageIndex ?: -1
+                val hasTex = texIndex >= 0 && texIndex < actor.gpu.textures.size && actor.gpu.textures[texIndex] != 0
+                if (hasTex) {
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, actor.gpu.textures[texIndex])
+                }
+                GLES30.glUniform1i(uHasTexture, if (hasTex) 1 else 0)
+                GLES30.glUniform1f(uAlphaTest, 0f)
             } else {
                 GLES30.glUniform4fv(uBaseColor, 1, mat?.baseColorFactor ?: floatArrayOf(1f, 1f, 1f, 1f), 0)
                 val texIndex = mat?.imageIndex ?: -1
@@ -644,6 +709,15 @@ class SceneRenderer {
                 GLES30.glUniform1f(uAlphaTest, alphaTest)
                 GLES30.glUniform1f(uOpacity, 1f)
                 GLES30.glUniform1f(uMorphWeight, if (mesh.role == MeshRole.MOUTH) mouthWeight(model, mesh, state) else 0f)
+                val matName = (mat?.name ?: "") + " " + mesh.name
+                GLES30.glUniform1f(
+                    uSpecular,
+                    when {
+                        matName.contains("hair", true) -> 0.55f
+                        matName.contains("halo", true) -> 0.8f
+                        else -> 0.12f
+                    }
+                )
             }
             if (outline) GLES30.glUniform1f(uMorphWeight, 0f)
 

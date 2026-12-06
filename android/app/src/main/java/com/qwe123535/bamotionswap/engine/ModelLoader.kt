@@ -248,7 +248,7 @@ object ModelLoader {
             meshes = meshes,
             materials = materials,
             skeletons = skeletons,
-            clips = clips,
+            clips = clips.toMutableList(),
             bounds = bounds,
             height = if (height > 0.001f) height else 1f,
             textureImages = textures,

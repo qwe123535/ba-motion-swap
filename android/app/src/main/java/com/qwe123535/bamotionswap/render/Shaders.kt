@@ -37,6 +37,7 @@ $SKIN_COMMON
 uniform float uMorphWeight;
 uniform float uOutlineWidth;
 uniform vec3 uOutlineDirScale;
+uniform vec3 uCameraPos;
 uniform vec3 uEyeDir;
 
 out vec3 vNormal;
@@ -56,7 +57,11 @@ void main() {
     vec4 world = uModel * skin * vec4(pos, 1.0);
     vec3 wn = normalize(mat3(uModel * skin) * nrm);
     if (uOutlineWidth > 0.0) {
-        world.xyz += normalize(mat3(uModel * skin) * nrm) * uOutlineWidth * uOutlineDirScale;
+        // MX-style: the outline thickens slightly with distance so it keeps a constant
+        // on-screen weight instead of vanishing on far-away characters.
+        float dist = length(uCameraPos - world.xyz);
+        float scale = 1.0 + clamp(dist, 0.0, 6.0) * 0.35;
+        world.xyz += normalize(mat3(uModel * skin) * nrm) * uOutlineWidth * uOutlineDirScale * scale;
     }
     vWorld = world.xyz;
     vNormal = wn;
@@ -86,6 +91,7 @@ uniform float uShadowThreshold;
 uniform float uShadowSharpness;
 uniform vec3 uOutlineColor;
 uniform int uIsOutline;
+uniform float uSpecular;
 
 out vec4 fragColor;
 
@@ -97,7 +103,9 @@ void main() {
     if (uAlphaTest > 0.0 && texel.a < uAlphaTest) discard;
     vec3 base = toLinear(texel.rgb) * uBaseColor.rgb;
     if (uIsOutline == 1) {
-        fragColor = vec4(toSrgb(uOutlineColor), 1.0);
+        // Coloured outline: a darkened tint of the material instead of flat black.
+        vec3 oc = toLinear(texel.rgb) * uBaseColor.rgb * 0.32 + uOutlineColor * 0.25;
+        fragColor = vec4(toSrgb(oc), 1.0);
         return;
     }
     vec3 N = normalize(vNormal);
@@ -116,6 +124,10 @@ void main() {
         float wrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
         lit = base * (0.45 + 0.55 * wrap);
     }
+    // hair / metal highlight band
+    vec3 H = normalize(uLightDir + V);
+    float spec = pow(max(dot(N, H), 0.0), 28.0) * uSpecular;
+    lit += vec3(spec);
     float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5);
     lit += rim * uRimStrength * base;
     lit += vec3(0.06, 0.07, 0.10) * base; // ambient fill

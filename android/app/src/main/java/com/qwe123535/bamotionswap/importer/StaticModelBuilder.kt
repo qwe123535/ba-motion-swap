@@ -122,7 +122,7 @@ object StaticModelBuilder {
             meshes = listOf(mesh),
             materials = materialData,
             skeletons = emptyList(),
-            clips = emptyList(),
+            clips = mutableListOf(),
             bounds = bounds,
             height = if (height > 0.001f) height else 1f,
             textureImages = textureImages,

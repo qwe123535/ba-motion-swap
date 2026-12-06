@@ -40,6 +40,9 @@ class ViewerState {
     /** Set by the UI; the renderer uploads it as the equirectangular background and clears it. */
     @Volatile var panoramaBitmap: android.graphics.Bitmap? = null
     @Volatile var panoramaEnabled = true
+
+    /** Bone name -> extra local rotation applied after the animation (manual posing). */
+    @Volatile var boneOverrides: Map<String, FloatArray> = emptyMap()
     @Volatile var panoramaVersion = 0
 
     /** Set by the UI after changing the model; the renderer resets the camera once. */
