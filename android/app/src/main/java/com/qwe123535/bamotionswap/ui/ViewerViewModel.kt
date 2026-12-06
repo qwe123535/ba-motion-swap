@@ -719,11 +719,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     ModelLoader.load(entry.name, GltfDoc.parseGlb(file.readBytes()))
                 }
                 activeModels[slotIndex] = model
-                val participants = activeSlots.indices.map { i ->
-                    com.qwe123535.bamotionswap.interaction.Participant(activeSlots[i], activeModels[i], activeMotions[i])
-                }
-                val stage = Stage.fromInteraction(interaction, activeFurniture, participants)
-                glView?.submitStage(stage)
+                // Swap just this actor: rebuilding the whole stage re-uploads every model and
+                // can run the device out of memory.
+                glView?.replaceActor(slotIndex + 1, model, activeSlots[slotIndex].segments)
                 stageMode = true
                 Diagnostics.log("stage", "replaced slot " + slotIndex + " with " + entry.name)
             } catch (t: Throwable) {

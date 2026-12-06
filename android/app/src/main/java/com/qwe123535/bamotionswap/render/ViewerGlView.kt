@@ -72,6 +72,10 @@ class ViewerGlView @JvmOverloads constructor(
         queueEvent { renderer.submitStage(stage) }
     }
 
+    fun replaceActor(index: Int, model: LoadedModel, segments: List<com.qwe123535.bamotionswap.interaction.Segment>) {
+        queueEvent { renderer.replaceActor(index, model, segments) }
+    }
+
     fun setStageTime(seconds: Float) {
         queueEvent { renderer.seekStage(seconds) }
     }

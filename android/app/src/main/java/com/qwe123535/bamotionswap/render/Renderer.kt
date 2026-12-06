@@ -54,6 +54,7 @@ private class GpuActor(
 ) {
     var currentClipName: String? = null
     var currentMotionClipName: String? = null
+    var loggedMissingClip = false
 }
 
 class SceneRenderer {
@@ -495,19 +496,37 @@ class SceneRenderer {
     private fun poseActor(actor: GpuActor, globalTime: Float, dt: Float, state: ViewerState) {
         val model = actor.gpu.model
         val motionSource = actor.motionModel
+
         if (actor.segments.isEmpty()) {
             actor.player.advance(dt)
             model.scene.resetPose()
             actor.player.apply(model.scene)
+            actor.player.applyCrossfade(model.scene, dt)
             model.scene.updateWorldTransforms()
             return
         }
+
         var seg = actor.segments.firstOrNull { globalTime >= it.start && globalTime < it.end }
         if (seg == null) seg = actor.segments.lastOrNull { it.start <= globalTime } ?: actor.segments.firstOrNull()
         if (seg == null) return
-        val clip = model.clips.firstOrNull { it.name == seg.clip }
-            ?: model.clips.firstOrNull { it.name.endsWith(seg.clip, ignoreCase = true) }
-        if (clip == null) return
+
+        // Interaction clips live in the animation-only motion file, not in the student model,
+        // so look them up on whichever model actually carries them.
+        val source = motionSource ?: model
+        val clip = source.clips.firstOrNull { it.name == seg.clip }
+            ?: source.clips.firstOrNull { it.name.endsWith(seg.clip, ignoreCase = true) }
+            ?: model.clips.firstOrNull { it.name == seg.clip }
+        if (clip == null) {
+            if (!actor.loggedMissingClip) {
+                actor.loggedMissingClip = true
+                com.qwe123535.bamotionswap.Diagnostics.log(
+                    "stage-clip",
+                    "no clip for [" + seg.clip + "] on " + source.name + " (has " + source.clips.size + " clips)"
+                )
+            }
+            return
+        }
+
         if (actor.currentClipName != clip.name) {
             actor.player.setClip(clip)
             actor.currentClipName = clip.name
@@ -515,29 +534,17 @@ class SceneRenderer {
         actor.player.scrubTime = seg.clipIn + (globalTime - seg.start).coerceAtLeast(0f) * seg.timeScale
 
         if (motionSource != null) {
-            // The interaction motion file has bones but no meshes: play it, then copy its pose
-            // onto the student model (same retarget the app's motion swap uses).
-            val motionClip = motionSource.clips.firstOrNull { it.name == seg.clip }
-                ?: motionSource.clips.firstOrNull { it.name.endsWith(seg.clip, ignoreCase = true) }
-            if (motionClip != null) {
-                if (actor.currentMotionClipName != motionClip.name) {
-                    actor.player.setClip(motionClip)
-                    actor.currentMotionClipName = motionClip.name
-                }
-                motionSource.scene.resetPose()
-                actor.player.apply(motionSource.scene)
-                motionSource.scene.updateWorldTransforms()
-                MotionSwap.apply(model, motionSource)
-                return
-            }
+            motionSource.scene.resetPose()
+            actor.player.apply(motionSource.scene)
+            motionSource.scene.updateWorldTransforms()
+            MotionSwap.apply(model, motionSource)
+            return
         }
 
         model.scene.resetPose()
         actor.player.apply(model.scene)
-        actor.player.applyCrossfade(model.scene, dt)
         model.scene.updateWorldTransforms()
     }
-
     fun capture(state: ViewerState, width: Int, height: Int, transparent: Boolean, time: Float?): Bitmap? {
         val ids = IntArray(1)
         GLES30.glGenFramebuffers(1, ids, 0)
@@ -689,6 +696,23 @@ class SceneRenderer {
         val s = stage ?: return
         stageTime = seconds.coerceIn(0f, s.duration)
         s.time = stageTime
+    }
+
+    /** Replaces one uploaded actor in place (index 0 is the furniture, participants follow). */
+    fun replaceActor(index: Int, model: LoadedModel, segments: List<Segment>) {
+        if (index !in actors.indices) return
+        val old = actors[index]
+        val gpu = try {
+            uploadGpu(model)
+        } catch (t: Throwable) {
+            lastError = "替换失败: " + (t.message ?: t.toString())
+            com.qwe123535.bamotionswap.Diagnostics.log("upload-fail", com.qwe123535.bamotionswap.Diagnostics.stackTrace(t))
+            return
+        }
+        releaseGpu(old.gpu)
+        val replacement = GpuActor(gpu, old.transform.copyOf(), segments, old.player, old.isPrimary, old.motionModel)
+        actors = actors.toMutableList().also { it[index] = replacement }
+        com.qwe123535.bamotionswap.Diagnostics.log("stage", "replaced actor " + index + " with " + model.name)
     }
 
     fun stageDuration(): Float = stage?.duration ?: 0f
